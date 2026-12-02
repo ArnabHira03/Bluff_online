@@ -136,6 +136,34 @@ export type JoinResponse = { code: string; token: string; player_id: PlayerId }
 
 export type RoomInfo = { code: string; exists: boolean; joinable: boolean; player_count: number }
 
+export type LeaderboardEntry = {
+  nickname: string
+  matches_played: number
+  wins: number
+  average_finish: number
+  successful_challenges: number
+  caught_bluffing: number
+  bluffs_got_away: number
+}
+
+export type MatchRecordPlayer = {
+  nickname: string
+  seat: number
+  result: 'placed' | 'unplaced' | 'leaver'
+  placement: number | null
+  successful_challenges: number
+  caught_bluffing: number
+  bluffs_got_away: number
+}
+
+export type MatchRecord = {
+  id: number
+  started_at: string
+  ended_at: string
+  player_count: number
+  players: MatchRecordPlayer[]
+}
+
 export const CLOSE_INVALID = 4001
 export const CLOSE_REPLACED = 4000
 export const CLOSE_KICKED = 4003

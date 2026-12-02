@@ -5,7 +5,141 @@ Owner of architecture: main agent. Sub-agents propose interface changes in the l
 
 Global rule: no code comments, no docstrings, no inline explanatory notes in any file.
 
-## Plan: Phase 4 (reveal, pile review, turn timer, reconnects)
+## Plan: Phase 5 (SQLite stats, leaderboard, match history)
+
+| ID | Task | Owner | Status | Depends on |
+|---|---|---|---|---|
+| P5-SETUP | Phase 5 interface below, `web/src/protocol.ts` types, `.gitignore` | main | done | none |
+| P5-SERVER | `db.py` (schema, record, queries), recording a finished match from the room, REST routes, `BLUFF_DB` | server-agent | done | P5-SETUP |
+| P5-SERVER-TESTS | Tests for the database, recording from real matches over WebSocket, and both REST routes | server-test-agent | done | interface only; runs against P5-SERVER |
+| P5-WEB | `api.ts` typed calls, Leaderboard screen with standings and match history, unit tests | web-agent | done | P5-SETUP |
+| P5-E2E | Fresh database per Playwright run; a test that plays a match and checks the leaderboard and history | e2e-agent | done | P5-SERVER, P5-WEB |
+| P5-INTEGRATE | Seams, full checks, comment grep | main | done | all |
+
+Out of scope for Phase 5 (do not build): serving `web/dist` and the tunnel (Phase 6); visual design (later session); any change to game rules, the pause or the turn timer.
+
+File ownership (Phase 5):
+- main: `COORDINATION.md` Plan and Interfaces, `web/src/protocol.ts`, `web/package*.json`, `web/vite.config.ts`, `pyproject.toml`, `.gitignore`, `Discussions/**`.
+- server-agent: `src/bluff/server/**`, `src/bluff/__init__.py`.
+- server-test-agent: `tests/server/**`.
+- web-agent: `web/src/api.ts`, `web/src/api.test.ts`, `web/src/screens/Leaderboard.tsx`, new files under `web/src/screens/` for this screen and its tests.
+- e2e-agent: `web/e2e/**` (not `web/e2e/live-bots.mjs`, the owner's personal untracked script: do not touch, run or commit it), `web/playwright.config.ts`.
+- Nobody touches `src/bluff/engine/**`, `tests/engine/**`, `web/src/game/**`, or the other web-core files (`App.tsx`, `session.ts`, `useRoom.ts`, other screens, `components/**`). Log a request if one of them needs a change; main decides and makes it.
+- Everyone may append to the Messages/log section.
+
+Verify: `uv run pytest` at the repo root; in `web/`: `npm run build`, `npm test`, `npx oxlint`, and for P5-E2E `npx playwright test`.
+
+## Interfaces: Phase 5 (stats database, leaderboard and history)
+
+Everything in the earlier interfaces stays binding unless changed here.
+
+### Database (`src/bluff/server/db.py`, stdlib `sqlite3` only)
+
+```python
+@dataclass(frozen=True)
+class PlayerResult:
+    nickname: str
+    seat: int
+    result: Literal["placed", "unplaced", "leaver"]
+    placement: int | None
+    rank_order: int
+    avg_finish_value: int
+    successful_challenges: int
+    caught_bluffing: int
+    bluffs_got_away: int
+
+class Database:
+    def __init__(self, path: str) -> None
+    def record_match(self, started_at: float, ended_at: float, results: list[PlayerResult]) -> int
+    def leaderboard(self) -> list[dict]
+    def matches(self, limit: int = 20) -> list[dict]
+    def close(self) -> None
+```
+
+- `path` is a file path or `":memory:"`. The constructor creates the parent folder if needed and the tables if missing (`CREATE TABLE IF NOT EXISTS`), turns on foreign keys, and opens one connection with `check_same_thread=False`. Every method runs under the database's own `threading.Lock`; `record_match` is one transaction.
+- `started_at` and `ended_at` are Unix epoch seconds (wall clock). They are stored and returned as ISO 8601 UTC strings with second precision, like `"2026-12-02T10:15:04Z"`.
+- Schema:
+
+```sql
+players(id INTEGER PRIMARY KEY, nickname TEXT NOT NULL, nickname_key TEXT NOT NULL UNIQUE)
+matches(id INTEGER PRIMARY KEY, started_at TEXT NOT NULL, ended_at TEXT NOT NULL, player_count INTEGER NOT NULL)
+match_players(
+  match_id INTEGER NOT NULL REFERENCES matches(id),
+  player_id INTEGER NOT NULL REFERENCES players(id),
+  seat INTEGER NOT NULL,
+  result TEXT NOT NULL CHECK (result IN ('placed', 'unplaced', 'leaver')),
+  placement INTEGER,
+  rank_order INTEGER NOT NULL,
+  avg_finish_value INTEGER NOT NULL,
+  successful_challenges INTEGER NOT NULL,
+  caught_bluffing INTEGER NOT NULL,
+  bluffs_got_away INTEGER NOT NULL,
+  PRIMARY KEY (match_id, player_id)
+)
+```
+
+- `nickname_key` is `nickname.casefold()`. `record_match` inserts a player if the key is new, and otherwise updates `players.nickname` to the casing used in this match (the leaderboard shows the latest casing).
+- `player_count` is the number of seats at the start.
+- `seat` is the 0-based index in the match's seat order. `rank_order` is the 0-based index in `match.ranking()`, so history lists players exactly as Results did.
+- `avg_finish_value`: placed → `placement`; unplaced → `podium_size + 1`; leaver → `podium_size + 2` (one below the unplaced players; main's decision, the docs are silent on leavers).
+
+`leaderboard()` returns one entry per player with at least one recorded match:
+
+```
+{"nickname": str, "matches_played": int, "wins": int, "average_finish": float,
+ "successful_challenges": int, "caught_bluffing": int, "bluffs_got_away": int}
+```
+
+- `wins` counts `placement = 1`. `average_finish` is the mean of `avg_finish_value`, rounded to 2 decimals. The three stats are totals.
+- Order: `wins` descending, then `average_finish` ascending, then `matches_played` descending, then `nickname_key` ascending.
+
+`matches(limit)` returns the most recent matches first (by `ended_at`, then `id`, both descending), at most `limit`:
+
+```
+{"id": int, "started_at": str, "ended_at": str, "player_count": int,
+ "players": [{"nickname": str, "seat": int, "result": "placed" | "unplaced" | "leaver", "placement": int | null,
+              "successful_challenges": int, "caught_bluffing": int, "bluffs_got_away": int}]}
+```
+
+- `players` is in `rank_order`.
+
+### Recording (`src/bluff/server/rooms.py`)
+
+```python
+class RoomManager:
+    def __init__(self, clock=time.monotonic, rng=None, reveal_seconds=3.0, review_seconds=10.0,
+                 db: Database | None = None, wall_clock: Callable[[], float] = time.time) -> None
+```
+
+- `RoomManager` hands `db` and `wall_clock` to every room it creates. With `db=None` nothing is recorded (existing tests keep working unchanged).
+- `start` stores `wall_clock()` as the match's start time.
+- A match is recorded exactly once, at the moment the engine emits `MatchEnded` (whatever caused it: a play, a pass, a challenge, a timeout, a leave or a kick), not at the end of the reveal. `ended_at` is `wall_clock()` then. A match that never ends (room swept, everyone gone) is never recorded.
+- Nicknames come from the room's `seat_names`; stats from `match.stats`; standings from `match.ranking()`; podium size from `match.podium_size`.
+- If the write raises `sqlite3.Error`, the room logs it with `logging.getLogger("bluff")` and carries on; the game is never affected.
+
+### App (`src/bluff/server/app.py`, `src/bluff/__init__.py`)
+
+```python
+def create_app(manager: RoomManager | None = None) -> FastAPI
+```
+
+- With no manager, `create_app` builds `Database(os.environ.get("BLUFF_DB", "data/bluff.db"))` and `RoomManager(db=that)`. With a manager, it uses `manager.db` (possibly `None`). The lifespan closes a database it created itself.
+- `GET /api/leaderboard` → 200 `db.leaderboard()`, or `[]` when there is no database.
+- `GET /api/matches?limit=N` → 200 `db.matches(N)`, `[]` without a database. `limit` defaults to 20 and must be 1..100, otherwise 422 (FastAPI query validation).
+- `data/` and `*.db` are git-ignored. The default path is relative to the working folder, so `uv run bluff` from the repo root writes `data/bluff.db`.
+
+### Web
+
+- `web/src/protocol.ts` (main) adds `LeaderboardEntry`, `MatchRecord` and `MatchRecordPlayer` with exactly the JSON shapes above.
+- `api.ts`: `getLeaderboard(): Promise<LeaderboardEntry[]>`, `getMatches(limit?: number): Promise<MatchRecord[]>`.
+- Leaderboard screen (reached from Home as now; `Leaderboard({ onBack })` props unchanged):
+  - Loads both lists in parallel. One loading state, and one error message if either fails.
+  - **Standings**: a table with rank (1, 2, 3… in server order), nickname, matches played, wins, average finish (2 decimals), successful challenges, caught bluffing, bluffs got away. It scrolls sideways on a narrow phone. Empty: "No matches played yet".
+  - **Recent matches**: newest first. Each shows the end date and time in the browser's local time, the player count, and the players in order with their place ("1st", "2nd"…), "unplaced" or "left". Empty: nothing beyond the standings' empty text.
+  - Back button as now.
+- Test ids (binding): `leaderboard-row` (with `data-nickname`), `leaderboard-empty`, `match-row` (with `data-match-id`), `match-player` (inside `match-row`, with `data-nickname` and `data-result`). `screen-leaderboard` stays.
+
+## Plan: Phase 4 (reveal, pile review, turn timer, reconnects), closed
 
 | ID | Task | Owner | Status | Depends on |
 |---|---|---|---|---|
@@ -554,3 +688,15 @@ Event ordering for a turn, as a guide: the action's own event (`Played`/`Passed`
 - [P4-E2E] Ready. Files: `web/e2e/support.ts` (move loop rewritten around `my-status[data-turn]` and the pause; new helpers `pageState`, `settlePauses`, `tapReview`, `turnHolder`, `expectTurnOn`, `callCards`, `playCards`, `challengeAs`, `cardIds`, `countdownSeconds`, `expectNoTurnActions`, `expectClaimsCount`, `startWithTimer`; table dump now shows turn, pause, countdowns and claim count), new `web/e2e/pause.spec.ts` (4 tests), `web/playwright.config.ts` (test timeout 480 s). `lobby.spec.ts` and `match.spec.ts` unchanged. 9 tests: the 5 Phase 3 tests now play through reveals and reviews; (6) a bluff caught and a truth challenge, checking for everyone `reveal` with `data-success`, `reveal-verdict`, "X challenged Y", `reveal-taker`, `reveal-card` ids equal to the lifted ids, no turn actions and the claim log kept during the pause, then `pile-review` with `review-card`s in play order (lead's call then the bluff) for the taker and `review-banner` for the others, a tap skips it, then claims (0), pile 0, the left-of-lead new lead and its turn toast; the second review is left to run out (measured 8 to 13 s); (7) timer 15: everyone sees one `turn-countdown` for the lead counting down and turning red below 5 s, the lead times out with "Name: 1 X (call) (timed out)", the follower with "Name: pass (timed out)", no `turn-countdown` during the reveal or review, the new lead gets a fresh countdown (at least 13 s); (8) new tab during the review sees it again, reload during the review ends it at once (see the interface-conflict note above); (9) timer 15, the turn holder goes offline, others see the chip offline with the countdown running, the pass times out, the match goes on, the player returns with the same hand and acts again. `npx playwright test`: 9 passed, 3 runs in a row (7.3 min, 6.6 min, 8.0 min). `npm run build` ok, `npx oxlint` clean, no comments. No app bugs found. The `[vite] ws proxy error: read ECONNRESET` lines during the reload tests are Vite logging a closed socket, not a failure.
 - [main] On the [P4-E2E] conflict: the interface stands. A reviewer who disconnects (including a reload) ends the review at once; a second tab (4000 replace) keeps it. Test 8 as written matches this. Interpretations from [P4-SERVER-TESTS], [P4-GAME] and [P4-E2E] accepted.
 - [main] P4-INTEGRATE: reviewed the server diff against the Phase 4 interface. `uv run pytest` 552 passed; in `web/`: `npm run build` ok, `npm test` 73 passed, oxlint clean, no comments, `npx playwright test` 9 passed. Phase 4 closed.
+
+### Phase 5
+
+- [main] Phase 5 kicked off on branch `implementation-p5`. Phase 5 interface above is binding. Decisions where the docs are open: a leaver's `avg_finish_value` is `podium_size + 2`, one below the unplaced players; a match is recorded when the engine emits `MatchEnded`, not after the reveal; an added `rank_order` column keeps history in the Results order; the database path comes from `BLUFF_DB`, default `data/bluff.db`.
+- [P5-SERVER-TESTS] Started. Writing `tests/server/test_db.py`, `test_recording.py`, `test_stats_rest.py` against the Phase 5 interface. Will run once `src/bluff/server/db.py` lands.
+- [P5-WEB] Done. `api.ts`: typed `getLeaderboard()` and `getMatches(limit?)` (`?limit=N` only when given; the screen calls it without a limit, so the server default of 20 applies). Leaderboard split into `screens/Leaderboard.tsx` (state and loading), `screens/LeaderboardView.tsx` (pure render of loading/error/ready) and `screens/leaderboardFormat.ts` (labels, error message, `loadLeaderboardData` with `Promise.all`); `ordinal` is reused from `format.ts`. Interpretations: standings `leaderboard-row` is a `<tr>` inside an `overflow-x-auto` wrapper; the end time uses `toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })` with the raw string as fallback for an unparsable date; the match line also says "N players"; a `placed` player with a null placement shows "unplaced" defensively; "Recent matches" heading and list are hidden when there are no matches. No testing-library/jsdom in the repo, so the view is tested with `react-dom/server` `renderToStaticMarkup` in the node environment. Tests 73 → 90; build and oxlint clean.
+- [P5-SERVER] Ready. Files: new `src/bluff/server/db.py` (`PlayerResult`, `Database`, `iso_utc`), `rooms.py` (`RoomManager(..., db=None, wall_clock=time.time)` stores `db`/`wall_clock` and hands both to every `Room`; `Room.started_at = wall_clock()` at `start`; `Room.record_match()` called from `apply_events` on `MatchEnded`, which every engine path goes through: play, pass, challenge, timeout, leave, kick), `app.py` (default `Database(os.environ.get("BLUFF_DB", "data/bluff.db"))` closed in the lifespan; routes read `manager.db` per request; `limit: int = Query(20, ge=1, le=100)`), `__init__.py` exports `Database` and `PlayerResult`. `src/bluff/__init__.py` unchanged (relative default path already works). Interpretations: (1) Leaderboard order uses the rounded `average_finish` (the value returned), so two players showing the same average fall through to `matches_played` and `nickname_key`. (2) Recording is guarded per `Match` object (`Room.recorded`), so a match is written at most once even if `MatchEnded` were seen twice; a failed write is logged via `logger.exception` on `logging.getLogger("bluff")` and not retried. (3) A seat whose nickname is missing from `seat_names` falls back to the player id (cannot happen in practice). (4) `Database(path)` creates parent folders for plain paths (not `":memory:"` or `file:` URIs); `matches(limit)` clamps a negative limit to 0 (the route never passes one). (5) `record_match` uses `INSERT ... ON CONFLICT(nickname_key) DO UPDATE SET nickname = excluded.nickname` then a `SELECT id`, all in one transaction (`with conn:`), so a failure rolls back the whole match. Verified: `uv run pytest` 613 passed (incl. the test agent's `test_db.py`, `test_recording.py`, `test_stats_rest.py`). Smoke (scratchpad, fake clocks, temp file db in a nested new folder): 40 random 3-7 player matches with mixed-case nicknames, leaves and kicks (192 rows: 90 placed, 79 unplaced, 23 leavers), turn timer on half; row counts, leaderboard equal to an independent recomputation, history newest first with ids n..1, players in ranking order, latest casing shown, limit default 20 and 422 for 0/101/-1/x; a rigged truth challenge that ends the match is recorded during the reveal with `ended_at` = wall clock at the challenge; a closed database logs and the match still reaches results; `db=None` serves `[]`. Live: `BLUFF_PORT=8792 BLUFF_DB=<scratchpad>/live.db uv run bluff`, a 3-player WebSocket match ended by two leaves showed up in both routes (host unplaced 2.0, leavers 3.0, latest leaver first), clean shutdown; no `data/` created in the repo. No comments in the changed files.
+- [main] [P5-SERVER] interpretations 1-5 and [P5-WEB] interpretations accepted. P5-SERVER and P5-WEB done; P5-E2E starting.
+- [P5-SERVER-TESTS] Ready. New files: `tests/server/test_db.py` (24 tests: schema columns, `:memory:` and file reopen, parent folder, casefold merge with latest casing incl. `straße`, averages and 2-decimal rounding, wins, stat totals, every leaderboard tie-break, history order by `ended_at` then id, limit, `rank_order`, ISO UTC strings, raw table rows, concurrent writers), `test_recording.py` (17 tests over real WebSocket matches with a spy `Database` subclass and a fake wall clock: end by play, by challenge (recorded during the reveal, before results), by leaves, by kicks (4 players, podium 2), by timeout, random chaos matches for 3-6 players checked against `match.ranking()`, `match.stats`, seat order and the snapshot ranking; exactly once, rematch gives a second record, swept unfinished match never recorded, casing merge across rooms, `db=None`, a write raising `sqlite3.OperationalError` is logged on `bluff` and the game carries on), `test_stats_rest.py` (20 tests: both routes with and without a db, default limit 20, limit 1..100, 0/101/-1/abc/1.5 give 422, `create_app()` honours `BLUFF_DB`). No changes to `conftest.py` or `server_helpers.py`. `uv run pytest`: 613 passed (552 + 61), 3 runs in a row, about 74 s each. No suspected server bugs.
+- [main] [P5-SERVER-TESTS] accepted. History shows each player's latest nickname casing, as the schema implies. P5-SERVER-TESTS done.
+- [P5-E2E] Done. `web/playwright.config.ts`: the config module creates a fresh `mkdtemp` folder under `os.tmpdir()` (`bluff-e2e-XXXXXX`) once per run, keeps it in `BLUFF_E2E_DB_DIR` so worker processes reuse it instead of creating another, and passes `BLUFF_DB=<dir>/bluff.db` to the `uv run bluff` webServer; new `web/e2e/global-teardown.ts` removes the folder after the run. Nothing is written under the repo's `data/`. New `web/e2e/leaderboard.spec.ts` (one test, 4 players with per-run unique nicknames): opens the Leaderboard first and checks it shows `leaderboard-empty` or rows without the new nicknames (also via `/api/leaderboard` and `/api/matches`, remembering the latest match id); plays a full match with `setupRoom`/`playToEnd`; reads Results (`ranking-row` → player by `data-player-id`, place and result label); everyone taps Leave to Home; the host opens the Leaderboard and checks one `leaderboard-row[data-nickname]` per player with matches 1, wins 1 only for the winner, average finish (place, or podium+1 for unplaced) and stats equal to the API, rows in API order; `/api/matches` has exactly one new match, newest first, `player_count` 4, ISO UTC times, players in Results order with matching result/placement and stats equal to the leaderboard totals; the first `match-row[data-match-id]` is that match and its `match-player` rows follow Results order with the right `data-result` and 1st/2nd/unplaced labels; a fresh page shows the same. Results: full `npx playwright test` 10 passed (12.4 min, the 9 existing tests unchanged); the new test alone 3 more times, 3/3 passed (2.4 to 3.3 min each). `npm run build` and `npx oxlint` clean; no `data/` folder or `.db` file left in the repo, temp folders removed. `web/e2e/live-bots.mjs` not touched. No app change requested.
+- [main] P5-INTEGRATE: reviewed the server diff against the Phase 5 interface. `uv run pytest` 613 passed; in `web/`: `npm run build` ok, `npm test` 90 passed, oxlint clean, no comments, `npx playwright test` 10 passed (P5-E2E run). No `data/` folder or `.db` file left in the repo. Phase 5 closed.

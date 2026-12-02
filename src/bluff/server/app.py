@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 from collections.abc import AsyncIterator
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
+from .db import Database
 from .rooms import Connection, Outbox, RoomError, RoomManager, error_message
 
 SWEEP_INTERVAL = 60.0
@@ -65,7 +67,12 @@ async def tick_loop(manager: RoomManager) -> None:
 
 
 def create_app(manager: RoomManager | None = None) -> FastAPI:
-    rooms = manager if manager is not None else RoomManager()
+    owned_db: Database | None = None
+    if manager is None:
+        owned_db = Database(os.environ.get("BLUFF_DB", "data/bluff.db"))
+        rooms = RoomManager(db=owned_db)
+    else:
+        rooms = manager
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -78,6 +85,8 @@ def create_app(manager: RoomManager | None = None) -> FastAPI:
             for task in tasks:
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+            if owned_db is not None:
+                owned_db.close()
 
     app = FastAPI(title="Bluff", lifespan=lifespan)
     app.state.manager = rooms
@@ -111,11 +120,13 @@ def create_app(manager: RoomManager | None = None) -> FastAPI:
 
     @app.get("/api/leaderboard")
     def leaderboard() -> list[Any]:
-        return []
+        db = rooms.db
+        return [] if db is None else db.leaderboard()
 
     @app.get("/api/matches")
-    def matches() -> list[Any]:
-        return []
+    def matches(limit: int = Query(20, ge=1, le=100)) -> list[Any]:
+        db = rooms.db
+        return [] if db is None else db.matches(limit)
 
     @app.websocket("/ws/rooms/{code}")
     async def room_socket(websocket: WebSocket, code: str) -> None:
