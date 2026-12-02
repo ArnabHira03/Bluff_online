@@ -5,7 +5,71 @@ Owner of architecture: main agent. Sub-agents propose interface changes in the l
 
 Global rule: no code comments, no docstrings, no inline explanatory notes in any file.
 
-## Plan: Phase 5 (SQLite stats, leaderboard, match history)
+## Plan: Phase 6 (startup script and tunnel), closed
+
+| ID | Task | Owner | Status | Depends on |
+|---|---|---|---|---|
+| P6-SETUP | Phase 6 interface below | main | done | none |
+| P6-SERVER | FastAPI serves the built `web/dist` with an SPA fallback and cache headers; tests | server-agent | done | P6-SETUP |
+| P6-SCRIPT | `scripts/start.sh` (build, server, tunnel, URLs, clean shutdown); tests with a fake `cloudflared` | script-agent | done | P6-SETUP |
+| P6-INTEGRATE | Seams, full checks, live run with the real tunnel, README, comment grep | main | done | all |
+
+Out of scope for Phase 6 (do not build): a named tunnel or stable domain; visual design; any change to game rules, rooms, the database or the web client's code.
+
+File ownership (Phase 6):
+- main: `COORDINATION.md` Plan and Interfaces, `README.md`, `pyproject.toml`, `.gitignore`, `web/package*.json`, `web/vite.config.ts`, `Discussions/**`.
+- server-agent: `src/bluff/server/app.py`, new files under `src/bluff/server/`, `src/bluff/__init__.py`, new `tests/server/test_static.py`.
+- script-agent: `scripts/**`, `tests/scripts/**`.
+- Nobody touches `src/bluff/engine/**`, `src/bluff/server/rooms.py`, `db.py`, `snapshots.py`, `tests/engine/**`, existing `tests/server/**` files, or `web/**` (`web/e2e/live-bots.mjs` is the owner's personal untracked script: do not touch, run or commit it). Log a request if one needs a change.
+- Everyone may append to the Messages/log section.
+
+Verify: `uv run pytest` at the repo root; `bash -n scripts/start.sh`; in `web/`: `npm run build`.
+
+## Interfaces: Phase 6 (serving the built app, startup script)
+
+Everything in the earlier interfaces stays binding unless changed here.
+
+### Serving `web/dist` (server-agent)
+
+```python
+def create_app(manager: RoomManager | None = None, web_dist: str | os.PathLike[str] | None = None) -> FastAPI
+```
+
+- `web_dist` defaults to `os.environ.get("BLUFF_WEB_DIST", "web/dist")`, resolved to an absolute path when `create_app` runs.
+- All existing `/api/...` and `/ws/...` routes keep working unchanged and take priority.
+- The static handler is registered after them and answers `GET` and `HEAD` for every other path:
+  - If `<web_dist>/index.html` does not exist (checked per request), it answers 404 `{"detail": "Not Found"}`. The app still starts, and one warning is logged on the `bluff` logger at startup.
+  - A path under `/api/` that matches no route answers 404 `{"detail": "Not Found"}`, never `index.html`.
+  - A path naming an existing regular file inside `web_dist` serves that file with its guessed content type. Paths that resolve outside `web_dist` (`..`, encoded `%2e%2e`, symlinks out) are never served; they get the fallback below.
+  - Any other path (including `/`, `/?room=ABCD`, `/some/unknown`) serves `index.html` with status 200.
+  - `index.html` (direct or fallback) is sent with `Cache-Control: no-cache`. Files under `assets/` are sent with `Cache-Control: public, max-age=31536000, immutable`. Other files get no `Cache-Control` header.
+- `bluff.main()` is unchanged apart from anything needed for the above (`BLUFF_HOST`, `BLUFF_PORT` keep their meaning).
+
+### `scripts/start.sh` (script-agent)
+
+- Bash, `set -euo pipefail`, executable, runs correctly from any working directory (it `cd`s to the repo root).
+- Environment knobs:
+  - `BLUFF_PORT` (default `8000`), `BLUFF_HOST` (default `0.0.0.0`, so phones on the Wi-Fi can reach it), `BLUFF_DB` passed through untouched.
+  - `BLUFF_SKIP_BUILD=1` skips the web build. `BLUFF_NO_TUNNEL=1` skips cloudflared.
+  - `CLOUDFLARED` names the cloudflared binary (default `cloudflared`).
+- Steps:
+  1. Check `uv` exists, and `npm` too unless the build is skipped; exit 1 with a clear message otherwise.
+  2. Build: `npm ci` in `web/` if `web/node_modules` is missing, then `npm run build` in `web/`.
+  3. Start `uv run bluff` in the background with `BLUFF_HOST` and `BLUFF_PORT`; wait up to 30 s for `http://127.0.0.1:$BLUFF_PORT/api/health` to answer 200. If it does not, or the server exits, stop everything and exit 1.
+  4. Unless skipped, start `$CLOUDFLARED tunnel --no-autoupdate --url http://127.0.0.1:$BLUFF_PORT` in the background, its output going to a log file in a `mktemp -d` folder. Wait up to 60 s for the first `https://<sub>.trycloudflare.com` URL in that log. If cloudflared is missing, exits, or no URL appears in time, keep running without the tunnel.
+  5. Print exactly these lines (labels binding for tests), then keep running:
+     ```
+     Bluff is running.
+     App URL: https://<sub>.trycloudflare.com
+     LAN URL: http://<lan-ip>:<port>
+     Local URL: http://127.0.0.1:<port>
+     Press Ctrl+C to stop.
+     ```
+     With no tunnel: `App URL: unavailable (<short reason>)`. With no LAN address found: `LAN URL: unavailable`.
+  - The LAN IP is the first non-loopback IPv4 address (`hostname -I`, else `ip -4 route get 1.1.1.1` `src`, else macOS `ipconfig getifaddr en0`).
+- Shutdown: on `INT` or `TERM` it stops the server and the tunnel (whole process trees, no orphans), removes the temp folder and exits 0. If the server dies on its own, it stops the tunnel and exits 1. If the tunnel dies later, it prints `Tunnel stopped; LAN URL still works.` and keeps the server running.
+
+## Plan: Phase 5 (SQLite stats, leaderboard, match history), closed
 
 | ID | Task | Owner | Status | Depends on |
 |---|---|---|---|---|
@@ -700,3 +764,13 @@ Event ordering for a turn, as a guide: the action's own event (`Played`/`Passed`
 - [main] [P5-SERVER-TESTS] accepted. History shows each player's latest nickname casing, as the schema implies. P5-SERVER-TESTS done.
 - [P5-E2E] Done. `web/playwright.config.ts`: the config module creates a fresh `mkdtemp` folder under `os.tmpdir()` (`bluff-e2e-XXXXXX`) once per run, keeps it in `BLUFF_E2E_DB_DIR` so worker processes reuse it instead of creating another, and passes `BLUFF_DB=<dir>/bluff.db` to the `uv run bluff` webServer; new `web/e2e/global-teardown.ts` removes the folder after the run. Nothing is written under the repo's `data/`. New `web/e2e/leaderboard.spec.ts` (one test, 4 players with per-run unique nicknames): opens the Leaderboard first and checks it shows `leaderboard-empty` or rows without the new nicknames (also via `/api/leaderboard` and `/api/matches`, remembering the latest match id); plays a full match with `setupRoom`/`playToEnd`; reads Results (`ranking-row` → player by `data-player-id`, place and result label); everyone taps Leave to Home; the host opens the Leaderboard and checks one `leaderboard-row[data-nickname]` per player with matches 1, wins 1 only for the winner, average finish (place, or podium+1 for unplaced) and stats equal to the API, rows in API order; `/api/matches` has exactly one new match, newest first, `player_count` 4, ISO UTC times, players in Results order with matching result/placement and stats equal to the leaderboard totals; the first `match-row[data-match-id]` is that match and its `match-player` rows follow Results order with the right `data-result` and 1st/2nd/unplaced labels; a fresh page shows the same. Results: full `npx playwright test` 10 passed (12.4 min, the 9 existing tests unchanged); the new test alone 3 more times, 3/3 passed (2.4 to 3.3 min each). `npm run build` and `npx oxlint` clean; no `data/` folder or `.db` file left in the repo, temp folders removed. `web/e2e/live-bots.mjs` not touched. No app change requested.
 - [main] P5-INTEGRATE: reviewed the server diff against the Phase 5 interface. `uv run pytest` 613 passed; in `web/`: `npm run build` ok, `npm test` 90 passed, oxlint clean, no comments, `npx playwright test` 10 passed (P5-E2E run). No `data/` folder or `.db` file left in the repo. Phase 5 closed.
+
+### Phase 6
+
+- [main] Phase 6 kicked off on branch `implementation-p6`. Phase 6 interface above is binding. Decision where the docs are open: the Plan says Uvicorn listens on `127.0.0.1:8000`, but the script must also print a working LAN URL, so the server binds `0.0.0.0` by default (`BLUFF_HOST`); the tunnel still points at `127.0.0.1`.
+- [P6-SERVER] Done. New `src/bluff/server/static.py` (`default_web_dist()`, `find_file()`, `cache_control()`, `register_static(app, web_dist)`); `app.py`: `create_app(manager=None, web_dist=None)` calls `register_static` after every API and WebSocket route, with `BLUFF_WEB_DIST` (default `web/dist`) when `web_dist` is None; the path is `Path(...).resolve()`d at `create_app` time. One `GET`/`HEAD` catch-all route (`include_in_schema=False`) uses `FileResponse`; no `StaticFiles` mount. `src/bluff/__init__.py` and `bluff.main()` unchanged. New `tests/server/test_static.py` (39 tests): `/`, `/?room=ABCD`, deep unknown paths, `/index.html`, asset and top-level file with content types and the three Cache-Control cases, HEAD, `/api`, `/api/`, `/api/x` JSON 404 (GET and HEAD), all API routes and a WebSocket snapshot with dist present, traversal via `%2e%2e`, `..%2F`, raw `/../` sent straight to the ASGI app, symlinks out (file, asset, directory) fall back to index while a symlink inside dist is served, missing dist and dist without `index.html` give 404 JSON with exactly one `bluff` warning, `index.html` checked per request, `BLUFF_WEB_DIST` honoured, relative path resolved at create time. Interpretations: (1) `/api` itself is treated like `/api/...` (404 JSON). (2) The warning is logged inside `create_app` (which uvicorn's factory calls at startup), not in the lifespan. (3) Side effect of the catch-all: `GET /api/rooms` and `GET /api/rooms/X/join` (POST-only routes) now answer 404 instead of 405, and a non-GET/HEAD method on a static path answers 405; no existing test depended on the old codes. (4) The server default host stays `127.0.0.1` in `bluff.main()`; `0.0.0.0` comes from `scripts/start.sh` (`BLUFF_HOST`), as the script interface says. Verified: `uv run pytest` 663 passed (includes the script-agent's tests present at the time); `npm run build`; live `BLUFF_PORT=8793 BLUFF_DB=<scratchpad>/live.db uv run bluff`: `/`, `/?room=ABCD`, `/lobby/deep` index with `no-cache`, `/assets/index-*.js` `text/javascript` with the immutable header, `/favicon.svg` with no Cache-Control, `/api/health` ok, `/api/nope` 404 JSON, `/%2e%2e/pyproject.toml` gives index, HEAD ok; clean shutdown; no `data/` or `.db` left in the repo. No comments in the changed files.
+- [main] [P6-SERVER] interpretations 1-4 accepted. The `0.0.0.0` default lives in `scripts/start.sh` only; `bluff.main()` keeps `127.0.0.1`. P6-SERVER done.
+- [P6-SCRIPT] Ready. Files: new `scripts/start.sh` (executable) and `tests/scripts/test_start_script.py` (11 tests; no `__init__.py`, matching `tests/server`). Interface addition: `BLUFF_TUNNEL_TIMEOUT` (seconds, default 60) shortens the wait for the tunnel URL; used by the tests. Interpretations: (1) `curl` is also required (used for the health check) and is checked in step 1 with a clear message. (2) Before starting the server the script checks that `127.0.0.1:$BLUFF_PORT` is not already accepting connections and exits 1 with `Port N is already in use.` (otherwise an older server could answer `/api/health` and be mistaken for the new one). (3) Server and tunnel each run in their own session via `setsid` (falls back to `set -m` where `setsid` is missing, e.g. macOS); shutdown sends TERM to the whole process group, waits up to 10 s, then KILL, then reaps. Ctrl+C from the terminal therefore reaches only the script, which stops both trees. (4) The temp folder is `mktemp -d "${TMPDIR:-/tmp}/bluff-start.XXXXXX"`, removed on any exit (EXIT trap). (5) URL parsing takes the first `https://<sub>.trycloudflare.com` in the log, ignoring `https://api.trycloudflare.com`. (6) Unavailable reasons: `tunnel disabled`, `cloudflared not found`, `cloudflared exited`, `no tunnel URL after N s`; on timeout the tunnel process is stopped. (7) The five banner lines go to stdout; progress and errors go to stderr; npm output goes to stderr. Uvicorn's own access log also writes to stdout. (8) A process started with SIGINT already ignored (e.g. a non-interactive `cmd &`) cannot trap INT; use TERM there. In a terminal Ctrl+C works. Tests (fake `cloudflared` in `tmp_path`, free random port, `BLUFF_DB`/`TMPDIR` in `tmp_path`, an env marker to find every descendant via `/proc`): banner lines and labels, the exact cloudflared arguments, `/api/health` on the printed Local URL, run from another cwd; SIGTERM and SIGINT give exit 0 with no marked process left, port free, temp folder gone; `BLUFF_NO_TUNNEL=1`; missing binary; tunnel exiting at startup; tunnel with no URL (timeout 2 s, fake stopped); tunnel killed later prints `Tunnel stopped; LAN URL still works.` once and the server keeps serving; server killed later gives exit 1 and the tunnel stopped; port taken and an invalid port give exit 1 with no tunnel started; missing `uv` gives exit 1. Verified: `bash -n` ok, `shellcheck` (via `uvx --from shellcheck-py`) clean, `uv run pytest tests/scripts` 11 passed in about 15 s, full `uv run pytest` 663 passed (with P6-SERVER's current files). Real run `BLUFF_NO_TUNNEL=1 BLUFF_PORT=18778 scripts/start.sh` with the real `npm run build`: banner printed, `/` answered 200 text/html, `/api/health` 200, TERM gave a clean shutdown and a free port. The real cloudflared was not started. No `data/` folder or `.db` file left in the repo.
+- [main] [P6-SCRIPT] interpretations 1-7 and the `BLUFF_TUNNEL_TIMEOUT` addition accepted. P6-SCRIPT done.
+- [main] P6-INTEGRATE: `uv run pytest` 663 passed (twice); in `web/`: `npm run build` ok, oxlint clean; no comments in the new files. Live: `BLUFF_PORT=8795 BLUFF_SKIP_BUILD=1 scripts/start.sh` with the real cloudflared printed a `*.trycloudflare.com` App URL, the LAN URL and the Local URL; through the tunnel `/` and `/?room=ABCD` served the app (200 text/html), `/api/health` and `/api/leaderboard` answered 200, and a room created over REST connected over `wss://` and received its lobby snapshot; the LAN URL answered 200. TERM stopped the server and the tunnel, freed the port and removed the temp folder. README written. Still for the owner: the two-phone check from the Plan (one on Wi-Fi, one on mobile data). Phase 6 closed.
+- [main] Owner ran the Plan's Phase 6 check on a phone: everything works.

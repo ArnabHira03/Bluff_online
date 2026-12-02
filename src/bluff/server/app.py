@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from .db import Database
 from .rooms import Connection, Outbox, RoomError, RoomManager, error_message
+from .static import default_web_dist, register_static
 
 SWEEP_INTERVAL = 60.0
 TICK_INTERVAL = 0.2
@@ -66,7 +67,9 @@ async def tick_loop(manager: RoomManager) -> None:
         deliver(manager.tick())
 
 
-def create_app(manager: RoomManager | None = None) -> FastAPI:
+def create_app(
+    manager: RoomManager | None = None, web_dist: str | os.PathLike[str] | None = None
+) -> FastAPI:
     owned_db: Database | None = None
     if manager is None:
         owned_db = Database(os.environ.get("BLUFF_DB", "data/bluff.db"))
@@ -156,4 +159,5 @@ def create_app(manager: RoomManager | None = None) -> FastAPI:
             with contextlib.suppress(asyncio.CancelledError):
                 await writer
 
+    register_static(app, default_web_dist() if web_dist is None else web_dist)
     return app
