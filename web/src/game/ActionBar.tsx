@@ -1,11 +1,11 @@
 import { useState } from 'react'
-import type { ReactNode } from 'react'
 import { RANKS } from '../protocol'
 import type { Rank } from '../protocol'
 import type { Actions } from './logic'
 import { rankPlural } from './logic'
+import { Sheet, dangerButton, primaryButton, secondaryButton } from './Sheet'
 
-type Dialog = 'call' | 'challenge' | 'leave' | null
+type Dialog = 'call' | 'challenge' | null
 
 type Props = {
   actions: Actions
@@ -13,26 +13,9 @@ type Props = {
   onPlay: () => void
   onPass: () => void
   onChallenge: () => void
-  onLeave: () => void
 }
 
-const buttonClass = 'min-h-11 flex-1 rounded border border-gray-800 px-3 py-2 font-semibold'
-
-function Modal({ title, children, onCancel }: { title: string; children: ReactNode; onCancel: () => void }) {
-  return (
-    <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/40 p-2 sm:items-center">
-      <div role="dialog" aria-label={title} className="flex w-full max-w-sm flex-col gap-3 rounded bg-white p-4">
-        <div className="font-semibold">{title}</div>
-        {children}
-        <button type="button" className="min-h-11 rounded border border-gray-500 px-3 py-2" onClick={onCancel}>
-          Cancel
-        </button>
-      </div>
-    </div>
-  )
-}
-
-export function ActionBar({ actions, onCall, onPlay, onPass, onChallenge, onLeave }: Props) {
+export function ActionBar({ actions, onCall, onPlay, onPass, onChallenge }: Props) {
   const [dialog, setDialog] = useState<Dialog>(null)
   const [rank, setRank] = useState<Rank | null>(null)
   const close = () => {
@@ -41,49 +24,42 @@ export function ActionBar({ actions, onCall, onPlay, onPass, onChallenge, onLeav
   }
   const shown: Dialog =
     (dialog === 'call' && !actions.call) || (dialog === 'challenge' && !actions.challenge) ? null : dialog
+  const secondary = (actions.pass ? 1 : 0) + (actions.challenge ? 1 : 0)
+  const hasPrimary = actions.call || actions.play
+
+  if (secondary === 0 && !hasPrimary && shown === null) return null
 
   return (
     <>
-      <div className="flex flex-wrap gap-2 px-2 py-2">
+      <div className="flex flex-col gap-2.5 pt-1">
+        {secondary > 0 && (
+          <div className={`grid gap-2.5 ${secondary === 2 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+            {actions.pass && (
+              <button type="button" data-testid="btn-pass" className={secondaryButton} onClick={onPass}>
+                Pass
+              </button>
+            )}
+            {actions.challenge && (
+              <button type="button" data-testid="btn-challenge" className={dangerButton} onClick={() => setDialog('challenge')}>
+                Challenge
+              </button>
+            )}
+          </div>
+        )}
         {actions.call && (
-          <button type="button" data-testid="btn-call" className={buttonClass} onClick={() => setDialog('call')}>
+          <button type="button" data-testid="btn-call" className={primaryButton} onClick={() => setDialog('call')}>
             Call
           </button>
         )}
         {actions.play && (
-          <button type="button" data-testid="btn-play" className={buttonClass} onClick={onPlay}>
+          <button type="button" data-testid="btn-play" className={primaryButton} onClick={onPlay}>
             Play
           </button>
         )}
-        {actions.pass && (
-          <button type="button" data-testid="btn-pass" className={buttonClass} onClick={onPass}>
-            Pass
-          </button>
-        )}
-        {actions.challenge && (
-          <button
-            type="button"
-            data-testid="btn-challenge"
-            className={`${buttonClass} text-red-700`}
-            onClick={() => setDialog('challenge')}
-          >
-            Challenge
-          </button>
-        )}
-      </div>
-      <div className="flex justify-end px-2 pb-2">
-        <button
-          type="button"
-          data-testid="btn-leave"
-          className="min-h-11 rounded border border-gray-500 px-3 py-2 text-sm"
-          onClick={() => (actions.leave === 'confirm' ? setDialog('leave') : onLeave())}
-        >
-          Leave
-        </button>
       </div>
       {shown === 'call' && (
-        <Modal title="Call a rank" onCancel={close}>
-          <div className="grid grid-cols-4 gap-2">
+        <Sheet title="Call a rank" onCancel={close}>
+          <div className="grid grid-cols-5 gap-2">
             {RANKS.map((r) => (
               <button
                 key={r}
@@ -91,8 +67,10 @@ export function ActionBar({ actions, onCall, onPlay, onPass, onChallenge, onLeav
                 data-testid="rank-option"
                 data-rank={r}
                 aria-pressed={rank === r}
-                className={`min-h-11 rounded border px-2 py-2 font-semibold ${
-                  rank === r ? 'border-blue-700 bg-blue-600 text-white' : 'border-gray-700'
+                className={`index flex h-16 items-start rounded-[7px] bg-face px-2 pt-1.5 text-[22px] leading-none transition-transform ${
+                  rank === r
+                    ? '-translate-y-1 text-pip shadow-[0_0_0_2px_var(--color-pip),0_8px_14px_#16161a33]'
+                    : 'shadow-card'
                 }`}
                 onClick={() => setRank(r)}
               >
@@ -104,7 +82,7 @@ export function ActionBar({ actions, onCall, onPlay, onPass, onChallenge, onLeav
             type="button"
             data-testid="btn-confirm-call"
             disabled={rank === null}
-            className={`${buttonClass} disabled:opacity-40`}
+            className={primaryButton}
             onClick={() => {
               if (rank === null) return
               onCall(rank)
@@ -113,14 +91,14 @@ export function ActionBar({ actions, onCall, onPlay, onPass, onChallenge, onLeav
           >
             {rank === null ? 'Pick a rank' : `Call ${rankPlural(rank)}`}
           </button>
-        </Modal>
+        </Sheet>
       )}
       {shown === 'challenge' && (
-        <Modal title="Are you sure?" onCancel={close}>
+        <Sheet title="Are you sure?" onCancel={close}>
           <button
             type="button"
             data-testid="btn-confirm-challenge"
-            className={`${buttonClass} text-red-700`}
+            className={dangerButton}
             onClick={() => {
               onChallenge()
               close()
@@ -128,22 +106,7 @@ export function ActionBar({ actions, onCall, onPlay, onPass, onChallenge, onLeav
           >
             Challenge
           </button>
-        </Modal>
-      )}
-      {shown === 'leave' && (
-        <Modal title="Are you sure? Your cards will be set aside" onCancel={close}>
-          <button
-            type="button"
-            data-testid="btn-confirm-leave"
-            className={buttonClass}
-            onClick={() => {
-              onLeave()
-              close()
-            }}
-          >
-            Leave
-          </button>
-        </Modal>
+        </Sheet>
       )}
     </>
   )
