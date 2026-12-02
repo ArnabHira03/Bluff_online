@@ -1,4 +1,4 @@
-import type { JoinResponse } from './protocol'
+import type { JoinResponse, LeaderboardEntry, MatchRecord } from './protocol'
 
 export class ApiError extends Error {
   status: number
@@ -54,6 +54,11 @@ export function joinRoom(code: string, nickname: string): Promise<JoinResponse> 
   return postJson<JoinResponse>(`/api/rooms/${encodeURIComponent(code)}/join`, { nickname })
 }
 
-export function getLeaderboard(): Promise<unknown[]> {
-  return request<unknown[]>('/api/leaderboard')
+export function getLeaderboard(): Promise<LeaderboardEntry[]> {
+  return request<LeaderboardEntry[]>('/api/leaderboard')
+}
+
+export function getMatches(limit?: number): Promise<MatchRecord[]> {
+  const query = limit === undefined ? '' : `?limit=${encodeURIComponent(String(limit))}`
+  return request<MatchRecord[]>(`/api/matches${query}`)
 }

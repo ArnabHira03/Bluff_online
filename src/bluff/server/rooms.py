@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import itertools
 import json
+import logging
 import random
 import secrets
+import sqlite3
 import threading
 import time
 from collections.abc import Callable
@@ -25,6 +27,7 @@ from bluff.engine import (
     TurnStarted,
 )
 
+from .db import Database, PlayerResult
 from .snapshots import build_snapshot, card_json
 
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -36,6 +39,8 @@ IDLE_SECONDS = 1800.0
 TURN_TIMERS = (None, 15, 30, 60)
 
 Message = dict[str, Any]
+
+logger = logging.getLogger("bluff")
 
 
 class RoomError(Exception):
@@ -125,9 +130,15 @@ class Room:
         clock: Callable[[], float] = time.monotonic,
         reveal_seconds: float = 3.0,
         review_seconds: float = 10.0,
+        db: Database | None = None,
+        wall_clock: Callable[[], float] = time.time,
     ) -> None:
         self.code = code
         self.clock = clock
+        self.db = db
+        self.wall_clock = wall_clock
+        self.started_at: float | None = None
+        self.recorded: Match | None = None
         self.reveal_seconds = reveal_seconds
         self.review_seconds = review_seconds
         self.pause: Pause | None = None
@@ -279,10 +290,47 @@ class Room:
                     self.turn_deadline = None
                     self.start_turn_timer(now)
             elif isinstance(event, MatchEnded):
+                self.record_match()
                 if not challenged:
                     self.phase = "results"
                     self.pause = None
         self.settle_timer(now)
+
+    def match_results(self, match: Match) -> list[PlayerResult]:
+        results = []
+        for rank_order, standing in enumerate(match.ranking()):
+            if standing.result == "placed" and standing.place is not None:
+                finish = standing.place
+            elif standing.result == "unplaced":
+                finish = match.podium_size + 1
+            else:
+                finish = match.podium_size + 2
+            stats = match.stats[standing.player]
+            results.append(
+                PlayerResult(
+                    nickname=self.seat_names.get(standing.player, standing.player),
+                    seat=match.seats.index(standing.player),
+                    result=standing.result,
+                    placement=standing.place if standing.result == "placed" else None,
+                    rank_order=rank_order,
+                    avg_finish_value=finish,
+                    successful_challenges=stats.successful_challenges,
+                    caught_bluffing=stats.caught_bluffing,
+                    bluffs_got_away=stats.bluffs_got_away,
+                )
+            )
+        return results
+
+    def record_match(self) -> None:
+        match = self.match
+        if self.db is None or match is None or self.recorded is match:
+            return
+        self.recorded = match
+        started_at = self.started_at if self.started_at is not None else self.wall_clock()
+        try:
+            self.db.record_match(started_at, self.wall_clock(), self.match_results(match))
+        except sqlite3.Error:
+            logger.exception("could not record match in room %s", self.code)
 
     def review_possible(self) -> bool:
         pause = self.pause
@@ -422,6 +470,7 @@ class Room:
         player_ids = [seat.player_id for seat in self.members]
         match, events = Match.new(player_ids, rng)
         self.match = match
+        self.started_at = self.wall_clock()
         self.seat_names = {seat.player_id: seat.nickname for seat in self.members}
         self.claim_log = []
         self.pause = None
@@ -525,9 +574,13 @@ class RoomManager:
         rng: random.Random | None = None,
         reveal_seconds: float = 3.0,
         review_seconds: float = 10.0,
+        db: Database | None = None,
+        wall_clock: Callable[[], float] = time.time,
     ) -> None:
         self.clock = clock
         self.rng = rng if rng is not None else random.Random()
+        self.db = db
+        self.wall_clock = wall_clock
         self.reveal_seconds = reveal_seconds
         self.review_seconds = review_seconds
         self.rooms: dict[str, Room] = {}
@@ -556,7 +609,15 @@ class RoomManager:
     def create_room(self, nickname: Any) -> tuple[Room, Member]:
         with self._lock:
             clean = clean_nickname(nickname)
-            room = Room(self._new_code(), self.clock(), self.clock, self.reveal_seconds, self.review_seconds)
+            room = Room(
+                self._new_code(),
+                self.clock(),
+                self.clock,
+                self.reveal_seconds,
+                self.review_seconds,
+                self.db,
+                self.wall_clock,
+            )
             self.rooms[room.code] = room
             member = self._add_member(room, clean)
             room.host = member.player_id
