@@ -1,5 +1,5 @@
 import { RANKS } from '../protocol'
-import type { Card, ClaimEntry, PlayerId, Rank, Seat, Snapshot, Suit } from '../protocol'
+import type { Card, ClaimEntry, MatchView, PauseView, PlayerId, RevealView, Rank, Seat, Snapshot, Suit } from '../protocol'
 
 export type StackKey = Rank | 'joker'
 
@@ -176,7 +176,7 @@ export function availableActions(snapshot: Snapshot, liftedCount: number): Actio
   const seat = match?.seats.find((s) => s.player_id === you)
   const holding = seat !== undefined && seat.status !== 'finished' && seat.status !== 'leaver'
   const leave: LeaveMode = holding ? 'confirm' : 'plain'
-  if (match === null || match.is_over) {
+  if (match === null || match.is_over || match.pause !== null) {
     return { call: false, play: false, pass: false, challenge: false, leave }
   }
   const yourTurn = match.turn === you
@@ -195,4 +195,61 @@ export function turnText(snapshot: Snapshot): string {
   if (match === null || match.turn === null) return ''
   if (match.turn === snapshot.you) return 'Your turn'
   return `${nicknameOf(match.seats, match.turn)}'s turn`
+}
+
+export function secondsLeft(value: number, elapsedMs: number): number {
+  return Math.max(0, Math.ceil(value - elapsedMs / 1000))
+}
+
+export function countdownText(seconds: number): string {
+  return `${seconds}s`
+}
+
+export function isUrgent(seconds: number): boolean {
+  return seconds < 5
+}
+
+export function countdownLimitMs(match: MatchView): number {
+  return Math.max(match.turn_ends_in ?? 0, match.pause?.ends_in ?? 0) * 1000
+}
+
+export function turnCountdownHolder(match: MatchView): PlayerId | null {
+  if (match.turn_ends_in === null || match.pause !== null || match.is_over) return null
+  return match.turn
+}
+
+export function verdictText(reveal: RevealView): string {
+  return reveal.success ? 'Bluff caught!' : 'Truth!'
+}
+
+export function challengeText(reveal: RevealView, seats: Seat[]): string {
+  return `${nicknameOf(seats, reveal.challenger)} challenged ${nicknameOf(seats, reveal.placer)}`
+}
+
+export function takerText(reveal: RevealView, seats: Seat[]): string {
+  return reveal.pile_taker === null ? 'Pile set aside' : `${nicknameOf(seats, reveal.pile_taker)} takes the pile`
+}
+
+export function reviewingText(reviewer: string): string {
+  return `${reviewer} is reviewing the pile`
+}
+
+export type PauseScreen = 'reveal' | 'review' | 'banner' | null
+
+export function pauseScreen(pause: PauseView | null, you: PlayerId): PauseScreen {
+  if (pause === null) return null
+  if (pause.kind === 'reveal') return 'reveal'
+  if (pause.review_cards !== null) return 'review'
+  if (pause.reviewer !== null && pause.reviewer !== you) return 'banner'
+  return null
+}
+
+export function pauseKey(pause: PauseView | null): string | null {
+  if (pause === null) return null
+  const r = pause.reveal
+  return [pause.kind, pause.reviewer ?? '', r.challenger, r.placer, r.cards.map((c) => c.id).join(',')].join('|')
+}
+
+export function canSkipReview(pause: PauseView | null, you: PlayerId, skipped: string | null): boolean {
+  return pauseScreen(pause, you) === 'review' && pauseKey(pause) !== skipped
 }

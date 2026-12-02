@@ -42,7 +42,35 @@ def seat_place(match: Match, player: str) -> int | None:
     return None
 
 
-def match_json(room: Room, match: Match, recipient: str) -> dict[str, Any]:
+def seconds_left(deadline: float, now: float) -> float:
+    return round(max(0.0, deadline - now), 1)
+
+
+def pause_json(room: Room, recipient: str, now: float) -> dict[str, Any] | None:
+    pause = room.pause
+    if pause is None:
+        return None
+    reveal = dict(pause.reveal)
+    reveal["cards"] = [dict(card) for card in pause.reveal["cards"]]
+    review_cards = None
+    if pause.kind == "review" and pause.taker == recipient:
+        review_cards = [card_json(card) for card in pause.cards]
+    return {
+        "kind": pause.kind,
+        "ends_in": seconds_left(pause.deadline, now),
+        "reveal": reveal,
+        "reviewer": pause.reviewer,
+        "review_cards": review_cards,
+    }
+
+
+def turn_ends_in(room: Room, match: Match, now: float) -> float | None:
+    if room.pause is not None or match.is_over or room.turn_deadline is None:
+        return None
+    return seconds_left(room.turn_deadline, now)
+
+
+def match_json(room: Room, match: Match, recipient: str, now: float) -> dict[str, Any]:
     connected = {member.player_id for member in room.members if member.connected}
     seats = [
         {
@@ -79,10 +107,12 @@ def match_json(room: Room, match: Match, recipient: str) -> dict[str, Any]:
         "podium_size": match.podium_size,
         "is_over": match.is_over,
         "ranking": ranking,
+        "turn_ends_in": turn_ends_in(room, match, now),
+        "pause": pause_json(room, recipient, now),
     }
 
 
-def build_snapshot(room: Room, recipient: str) -> dict[str, Any]:
+def build_snapshot(room: Room, recipient: str, now: float) -> dict[str, Any]:
     return {
         "code": room.code,
         "phase": room.phase,
@@ -93,5 +123,5 @@ def build_snapshot(room: Room, recipient: str) -> dict[str, Any]:
             {"player_id": member.player_id, "nickname": member.nickname, "connected": member.connected}
             for member in room.members
         ],
-        "match": None if room.match is None else match_json(room, room.match, recipient),
+        "match": None if room.match is None else match_json(room, room.match, recipient, now),
     }

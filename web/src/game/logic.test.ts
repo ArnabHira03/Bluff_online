@@ -1,13 +1,25 @@
 import { describe, expect, it } from 'vitest'
-import type { Card, ClaimEntry, MatchView, Rank, Seat, Snapshot } from '../protocol'
+import type { Card, ClaimEntry, MatchView, PauseView, Rank, RevealView, Seat, Snapshot } from '../protocol'
 import {
   availableActions,
   buildStacks,
+  canSkipReview,
   cardLabel,
+  challengeText,
   claimLine,
   claimText,
   clearSelection,
+  countdownLimitMs,
+  countdownText,
   dropCard,
+  isUrgent,
+  pauseKey,
+  pauseScreen,
+  reviewingText,
+  secondsLeft,
+  takerText,
+  turnCountdownHolder,
+  verdictText,
   liftFromStack,
   liftedCards,
   orderOpponents,
@@ -61,6 +73,8 @@ function snapshot(match: Partial<MatchView> | null, you = 'b'): Snapshot {
             podium_size: 1,
             is_over: false,
             ranking: null,
+            turn_ends_in: null,
+            pause: null,
             ...match,
           },
   }
@@ -317,5 +331,111 @@ describe('status text', () => {
     expect(turnText(snapshot({ turn: 'b' }))).toBe('Your turn')
     expect(turnText(snapshot({ turn: 'a' }))).toBe("A's turn")
     expect(turnText(snapshot({ turn: null }))).toBe('')
+  })
+})
+
+function reveal(extra: Partial<RevealView> = {}): RevealView {
+  return {
+    challenger: 'a',
+    placer: 'c',
+    cards: [card(4, 'K', 'H'), card(9, '7', 'D')],
+    success: true,
+    pile_taker: 'c',
+    ...extra,
+  }
+}
+
+function pause(extra: Partial<PauseView> = {}): PauseView {
+  return { kind: 'reveal', ends_in: 3, reveal: reveal(), reviewer: null, review_cards: null, ...extra }
+}
+
+describe('countdowns', () => {
+  it('rounds the seconds left up and stops at 0', () => {
+    expect(secondsLeft(8, 0)).toBe(8)
+    expect(secondsLeft(8, 250)).toBe(8)
+    expect(secondsLeft(8, 1000)).toBe(7)
+    expect(secondsLeft(2.3, 0)).toBe(3)
+    expect(secondsLeft(2.3, 1300)).toBe(1)
+    expect(secondsLeft(0.1, 50)).toBe(1)
+    expect(secondsLeft(0.1, 100)).toBe(0)
+    expect(secondsLeft(3, 9000)).toBe(0)
+    expect(secondsLeft(0, 0)).toBe(0)
+  })
+
+  it('formats seconds and marks the last 4 as urgent', () => {
+    expect(countdownText(12)).toBe('12s')
+    expect(isUrgent(5)).toBe(false)
+    expect(isUrgent(4)).toBe(true)
+    expect(isUrgent(0)).toBe(true)
+  })
+
+  it('ticks until the longest countdown in the match is over', () => {
+    expect(countdownLimitMs(snapshot({}).match!)).toBe(0)
+    expect(countdownLimitMs(snapshot({ turn_ends_in: 12.5 }).match!)).toBe(12500)
+    expect(countdownLimitMs(snapshot({ pause: pause({ ends_in: 2.4 }) }).match!)).toBe(2400)
+  })
+
+  it('shows the turn countdown only for an unpaused running timer', () => {
+    expect(turnCountdownHolder(snapshot({ turn: 'a', turn_ends_in: 10 }).match!)).toBe('a')
+    expect(turnCountdownHolder(snapshot({ turn: 'a', turn_ends_in: null }).match!)).toBe(null)
+    expect(turnCountdownHolder(snapshot({ turn: 'a', turn_ends_in: 10, pause: pause() }).match!)).toBe(null)
+    expect(turnCountdownHolder(snapshot({ turn: 'a', turn_ends_in: 10, is_over: true }).match!)).toBe(null)
+    expect(turnCountdownHolder(snapshot({ turn: null, turn_ends_in: 10 }).match!)).toBe(null)
+  })
+})
+
+describe('reveal text', () => {
+  const seats = [seat('a', { nickname: 'Ravi' }), seat('b'), seat('c', { nickname: 'Asha' })]
+
+  it('gives the verdict', () => {
+    expect(verdictText(reveal({ success: true }))).toBe('Bluff caught!')
+    expect(verdictText(reveal({ success: false }))).toBe('Truth!')
+  })
+
+  it('names the challenger, placer and taker', () => {
+    expect(challengeText(reveal(), seats)).toBe('Ravi challenged Asha')
+    expect(takerText(reveal({ pile_taker: 'c' }), seats)).toBe('Asha takes the pile')
+    expect(takerText(reveal({ pile_taker: 'a', success: false }), seats)).toBe('Ravi takes the pile')
+    expect(takerText(reveal({ pile_taker: null }), seats)).toBe('Pile set aside')
+  })
+
+  it('writes the review banner', () => {
+    expect(`${reviewingText('Ravi')} · ${countdownText(8)}`).toBe('Ravi is reviewing the pile · 8s')
+  })
+})
+
+describe('pause screens', () => {
+  const review = pause({ kind: 'review', ends_in: 10, reviewer: 'c' })
+
+  it('picks the overlay or banner for each viewer', () => {
+    expect(pauseScreen(null, 'b')).toBe(null)
+    expect(pauseScreen(pause(), 'b')).toBe('reveal')
+    expect(pauseScreen(pause(), 'c')).toBe('reveal')
+    expect(pauseScreen({ ...review, review_cards: [card(1, '3')] }, 'c')).toBe('review')
+    expect(pauseScreen(review, 'b')).toBe('banner')
+    expect(pauseScreen(review, 'c')).toBe(null)
+  })
+
+  it('hides turn actions but keeps Leave while paused', () => {
+    const snap = snapshot({ lead: 'b', turn: 'b', challenge_right: 'b', pile_count: 2, pause: review })
+    expect(availableActions(snap, 2)).toEqual({ call: false, play: false, pass: false, challenge: false, leave: 'confirm' })
+    const opening = snapshot({ lead: 'b', turn: 'b', pile_count: 0, pause: pause() })
+    expect(availableActions(opening, 2).call).toBe(false)
+  })
+
+  it('allows one skip per review', () => {
+    const mine = { ...review, review_cards: [card(1, '3')] }
+    expect(canSkipReview(mine, 'c', null)).toBe(true)
+    expect(canSkipReview({ ...mine, ends_in: 7 }, 'c', pauseKey(mine))).toBe(false)
+    expect(canSkipReview(review, 'b', null)).toBe(false)
+    expect(canSkipReview(pause(), 'c', null)).toBe(false)
+    expect(canSkipReview(null, 'c', null)).toBe(false)
+  })
+
+  it('keys a pause by stage and challenge, not by time left', () => {
+    expect(pauseKey(null)).toBe(null)
+    expect(pauseKey(review)).toBe(pauseKey({ ...review, ends_in: 2 }))
+    expect(pauseKey(review)).not.toBe(pauseKey(pause()))
+    expect(pauseKey(review)).not.toBe(pauseKey({ ...review, reveal: reveal({ cards: [card(5, 'A')] }) }))
   })
 })

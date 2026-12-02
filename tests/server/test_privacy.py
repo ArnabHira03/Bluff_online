@@ -1,3 +1,4 @@
+import copy
 import json
 
 import pytest
@@ -11,6 +12,13 @@ def check_snapshot(view, recipient, match, tokens):
         assert token not in text
     if match is None or view["match"] is None:
         return
+    pause = view["match"]["pause"]
+    if pause is not None:
+        if pause["review_cards"] is not None:
+            assert pause["kind"] == "review"
+            assert pause["reviewer"] == recipient
+        view = copy.deepcopy(view)
+        view["match"]["pause"]["reveal"] = None
     own = {card.id for card in match.hands.get(recipient, [])}
     foreign = {card.id for player, hand in match.hands.items() if player != recipient for card in hand}
     seen = collect_card_ids(view)
@@ -28,7 +36,7 @@ def test_snapshots_never_leak_cards_or_tokens(harness, count, seed, chaos):
     match, result = harness.start(players)
     for player in players:
         check_snapshot(result[player.player_id][1], player.player_id, match, tokens)
-    stats = {"snapshots": 0, "reveals": 0, "reviews": 0}
+    stats = {"snapshots": 0, "reveals": 0, "reviews": 0, "taker": None}
 
     def observe(payload, actor, result, m):
         for player in players:
@@ -40,12 +48,19 @@ def test_snapshots_never_leak_cards_or_tokens(harness, count, seed, chaos):
                 text = json.dumps(event)
                 for token in tokens:
                     assert token not in text
-            stats["reveals"] += len(of_type(events, "reveal"))
+            reveals = of_type(events, "reveal")
+            stats["reveals"] += len(reveals)
+            if reveals:
+                assert payload == {"type": "challenge"}
+                stats["taker"] = reveals[-1]["pile_taker"]
+                reveal = {key: value for key, value in reveals[-1].items() if key != "type"}
+                assert view["match"]["pause"]["reveal"] == reveal
             reviews = of_type(events, "pile_review")
             stats["reviews"] += len(reviews)
             if reviews:
-                taker = next(e["pile_taker"] for e in of_type(events, "reveal"))
-                assert taker == player.player_id
+                assert payload is None
+                assert stats["taker"] == player.player_id
+                assert view["match"]["pause"]["review_cards"] == reviews[-1]["cards"]
 
     run_match(harness, players, seed=seed, chaos_steps=chaos, observe=observe)
     assert match.is_over

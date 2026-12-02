@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from .rooms import Connection, Outbox, RoomError, RoomManager, error_message
 
 SWEEP_INTERVAL = 60.0
+TICK_INTERVAL = 0.2
 
 
 class NicknameBody(BaseModel):
@@ -57,18 +58,26 @@ async def sweep_loop(manager: RoomManager) -> None:
         manager.sweep()
 
 
+async def tick_loop(manager: RoomManager) -> None:
+    while True:
+        await asyncio.sleep(TICK_INTERVAL)
+        deliver(manager.tick())
+
+
 def create_app(manager: RoomManager | None = None) -> FastAPI:
     rooms = manager if manager is not None else RoomManager()
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        task = asyncio.create_task(sweep_loop(rooms))
+        tasks = [asyncio.create_task(sweep_loop(rooms)), asyncio.create_task(tick_loop(rooms))]
         try:
             yield
         finally:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+            for task in tasks:
+                task.cancel()
+            for task in tasks:
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
 
     app = FastAPI(title="Bluff", lifespan=lifespan)
     app.state.manager = rooms

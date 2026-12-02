@@ -48,6 +48,22 @@ export type Standing = {
   place: number | null
 }
 
+export type RevealView = {
+  challenger: PlayerId
+  placer: PlayerId
+  cards: Card[]
+  success: boolean
+  pile_taker: PlayerId | null
+}
+
+export type PauseView = {
+  kind: 'reveal' | 'review'
+  ends_in: number
+  reveal: RevealView
+  reviewer: PlayerId | null
+  review_cards: Card[] | null
+}
+
 export type MatchView = {
   seats: Seat[]
   lead: PlayerId | null
@@ -61,6 +77,8 @@ export type MatchView = {
   podium_size: number
   is_over: boolean
   ranking: Standing[] | null
+  turn_ends_in: number | null
+  pause: PauseView | null
 }
 
 export type Snapshot = {

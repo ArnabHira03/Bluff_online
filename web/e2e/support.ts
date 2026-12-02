@@ -262,6 +262,45 @@ async function signature(page: Page): Promise<string> {
   })
 }
 
+export type PauseKind = 'reveal' | 'review' | 'banner'
+
+export type PageState = {
+  screen: string
+  turn: boolean
+  pause: PauseKind | null
+  pass: boolean
+  challenge: boolean
+  pile: number | null
+  noCall: boolean
+  stacks: number
+  reviewIds: string
+}
+
+export async function pageState(page: Page): Promise<PageState> {
+  return page
+    .evaluate(() => {
+      const q = (id: string) => document.querySelector(`[data-testid="${id}"]`)
+      const screen = ['screen-home', 'screen-lobby', 'screen-game', 'screen-results', 'screen-leaderboard'].find((id) => q(id)) ?? 'none'
+      const pause = q('pile-review') ? 'review' : q('reveal') ? 'reveal' : q('review-banner') ? 'banner' : null
+      const pileText = q('pile-count')?.textContent ?? ''
+      const pileMatch = pileText.match(/(\d+)/)
+      return {
+        screen,
+        turn: q('my-status')?.getAttribute('data-turn') === 'true',
+        pause: pause as 'reveal' | 'review' | 'banner' | null,
+        pass: Boolean(q('btn-pass')),
+        challenge: Boolean(q('btn-challenge')),
+        pile: pileMatch ? Number(pileMatch[1]) : null,
+        noCall: /no call yet/i.test(q('round-rank')?.textContent ?? ''),
+        stacks: document.querySelectorAll('[data-testid="hand-stack"]').length,
+        reviewIds: Array.from(document.querySelectorAll('[data-testid="review-card"]'))
+          .map((el) => el.getAttribute('data-card-id'))
+          .join(','),
+      }
+    })
+    .catch(() => ({ screen: 'none', turn: false, pause: null, pass: false, challenge: false, pile: null, noCall: false, stacks: 0, reviewIds: '' }))
+}
+
 export async function describeTable(players: Player[]): Promise<string> {
   const lines: string[] = []
   for (const player of players) {
@@ -273,10 +312,15 @@ export async function describeTable(players: Player[]): Promise<string> {
         const stacks = Array.from(document.querySelectorAll('[data-testid="hand-stack"]'))
           .map((el) => el.getAttribute('data-rank'))
           .join(',')
+        const pause = ['reveal', 'pile-review', 'review-banner'].filter((id) => q(id)).join(',')
+        const countdowns = Array.from(document.querySelectorAll('[data-testid="turn-countdown"]'))
+          .map((el) => `${el.getAttribute('data-player-id')}=${el.textContent}`)
+          .join(',')
+        const turn = q('my-status')?.getAttribute('data-turn') ?? ''
         const toast = q('turn-toast')?.textContent ?? ''
         const error = q('error-toast')?.textContent ?? ''
         const banner = q('status-banner')?.textContent ?? ''
-        return `screen=${screen} pile="${q('pile-count')?.textContent ?? ''}" rank="${q('round-rank')?.textContent ?? ''}" buttons=[${buttons}] hand=[${stacks}] toast="${toast}" error="${error}" banner="${banner}"`
+        return `screen=${screen} turn=${turn} pause=[${pause}] countdown=[${countdowns}] pile="${q('pile-count')?.textContent ?? ''}" rank="${q('round-rank')?.textContent ?? ''}" claims="${q('btn-claim-log')?.textContent ?? ''}" buttons=[${buttons}] hand=[${stacks}] toast="${toast}" error="${error}" banner="${banner}"`
       })
       .catch((err: unknown) => `unreadable: ${String(err)}`)
     lines.push(`${player.name} (${player.id}): ${info}`)
@@ -286,53 +330,75 @@ export async function describeTable(players: Player[]): Promise<string> {
 
 type Turn = { kind: 'over' } | { kind: 'lead'; player: Player } | { kind: 'follow'; player: Player }
 
-async function isLead(player: Player): Promise<boolean> {
-  const { page } = player
-  if (!(await tid(page, 'screen-game').isVisible())) return false
-  if ((await tid(page, 'pile-count').count()) === 0) return false
-  if ((await pileCount(page)) !== 0) return false
-  const stacks = tid(page, 'hand-stack')
-  if ((await stacks.count()) === 0) return false
-  await clearSelection(page)
-  const clicked = await stacks
-    .first()
-    .click({ timeout: 1_000 })
-    .then(
-      () => true,
-      () => false,
-    )
-  if (!clicked) return false
-  const callable = await tid(page, 'btn-call')
-    .waitFor({ state: 'visible', timeout: 600 })
-    .then(
-      () => true,
-      () => false,
-    )
-  if (!callable) await clearSelection(page)
-  return callable
+export type Driver = {
+  players: Player[]
+  rng: () => number
+  moves: number
+  expectToast: boolean
+  log: string[]
+  review: string | null
+  reviewsTapped: number
+  reviewsWaited: number
 }
 
-async function findTurn(players: Player[], timeoutMs: number): Promise<Turn> {
+export function newDriver(players: Player[], seed: number): Driver {
+  return { players: [...players], rng: seededRandom(seed), moves: 0, expectToast: true, log: [], review: null, reviewsTapped: 0, reviewsWaited: 0 }
+}
+
+export async function tapReview(page: Page): Promise<void> {
+  await tid(page, 'pile-review').click({ position: { x: 12, y: 12 }, timeout: 2_000 })
+}
+
+async function handleReviews(driver: Driver, states: PageState[]): Promise<void> {
+  for (const [index, state] of states.entries()) {
+    if (state.pause !== 'review') continue
+    const player = driver.players[index]
+    const key = `${player.id}:${state.reviewIds}`
+    if (driver.review === key) continue
+    driver.review = key
+    if (driver.rng() < 0.1) {
+      driver.reviewsWaited += 1
+      driver.log.push(`${player.name} waits out the pile review`)
+    } else {
+      driver.reviewsTapped += 1
+      driver.log.push(`${player.name} skips the pile review`)
+      await tapReview(player.page).catch(() => undefined)
+    }
+  }
+}
+
+export async function settlePauses(driver: Driver, timeoutMs = 30_000): Promise<void> {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
-    for (const player of players) {
-      if (await tid(player.page, 'screen-results').isVisible()) return { kind: 'over' }
+    const states = await Promise.all(driver.players.map((player) => pageState(player.page)))
+    if (!states.some((state) => state.pause !== null)) {
+      driver.review = null
+      return
     }
-    for (const player of players) {
-      if (await tid(player.page, 'btn-pass').isVisible()) return { kind: 'follow', player }
-    }
-    const toasted: Player[] = []
-    const rest: Player[] = []
-    for (const player of players) {
-      if (await tid(player.page, 'turn-toast').isVisible()) toasted.push(player)
-      else rest.push(player)
-    }
-    for (const player of [...toasted, ...rest]) {
-      if (await isLead(player)) return { kind: 'lead', player }
-    }
-    await players[0].page.waitForTimeout(150)
+    await handleReviews(driver, states)
+    await driver.players[0].page.waitForTimeout(150)
   }
-  throw new Error(`Match stalled: no player had a turn for ${timeoutMs} ms.\n${await describeTable(players)}`)
+  throw new Error(`Pause did not end within ${timeoutMs} ms.\nLast moves:\n${driver.log.slice(-10).join('\n')}\n${await describeTable(driver.players)}`)
+}
+
+async function findTurn(driver: Driver, timeoutMs: number): Promise<Turn> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const states = await Promise.all(driver.players.map((player) => pageState(player.page)))
+    if (states.some((state) => state.screen === 'screen-results')) return { kind: 'over' }
+    if (states.some((state) => state.pause !== null)) {
+      await handleReviews(driver, states)
+    } else {
+      driver.review = null
+      for (const [index, state] of states.entries()) {
+        if (state.screen !== 'screen-game' || !state.turn) continue
+        if (state.pass) return { kind: 'follow', player: driver.players[index] }
+        if (state.pile === 0 && state.noCall && state.stacks > 0) return { kind: 'lead', player: driver.players[index] }
+      }
+    }
+    await driver.players[0].page.waitForTimeout(150)
+  }
+  throw new Error(`Match stalled: no player had a turn for ${timeoutMs} ms.\nLast moves:\n${driver.log.slice(-10).join('\n')}\n${await describeTable(driver.players)}`)
 }
 
 async function waitForUpdate(player: Player, before: string, action: string, players: Player[]): Promise<void> {
@@ -342,18 +408,6 @@ async function waitForUpdate(player: Player, before: string, action: string, pla
     await player.page.waitForTimeout(50)
   }
   throw new Error(`${player.name}'s ${action} produced no visible update within 10 s.\n${await describeTable(players)}`)
-}
-
-export type Driver = {
-  players: Player[]
-  rng: () => number
-  moves: number
-  expectToast: boolean
-  log: string[]
-}
-
-export function newDriver(players: Player[], seed: number): Driver {
-  return { players: [...players], rng: seededRandom(seed), moves: 0, expectToast: true, log: [] }
 }
 
 async function observerFor(driver: Driver, actor: Player): Promise<Player | null> {
@@ -382,6 +436,24 @@ async function expectAllRoundRank(driver: Driver, pattern: RegExp, context: stri
   for (const player of driver.players) {
     if (await tid(player.page, 'screen-results').isVisible()) return
     await expect(tid(player.page, 'round-rank'), `${player.name} round rank after ${context}`).toHaveText(pattern)
+  }
+}
+
+async function expectAfterChallenge(driver: Driver, context: string): Promise<void> {
+  for (const player of driver.players) {
+    await expect
+      .poll(
+        async () => {
+          const state = await pageState(player.page)
+          if (state.screen === 'screen-results') return 'ok'
+          if (state.pause === null) return `no pause on ${state.screen}`
+          if (state.pile !== 0) return `pile ${state.pile}`
+          if (state.pass || state.challenge) return 'turn actions shown during the pause'
+          return 'ok'
+        },
+        { message: `${player.name} sees the challenge pause with an empty pile after ${context}`, timeout: 8_000 },
+      )
+      .toBe('ok')
   }
 }
 
@@ -457,9 +529,7 @@ async function followMove(driver: Driver, actor: Player): Promise<void> {
     driver.log.push(context)
     await waitForUpdate(actor, before, 'challenge', driver.players)
     await expectNoErrorToast(actor, context)
-    if (await matchOver(driver)) return
-    await expectAllPiles(driver, 0, context)
-    await expectAllRoundRank(driver, /no call yet/i, context)
+    await expectAfterChallenge(driver, context)
     return
   }
 
@@ -512,7 +582,7 @@ async function followMove(driver: Driver, actor: Player): Promise<void> {
 
 export async function playMoves(driver: Driver, limit: number): Promise<boolean> {
   for (let i = 0; i < limit; i += 1) {
-    const turn = await findTurn(driver.players, 20_000)
+    const turn = await findTurn(driver, 30_000)
     if (turn.kind === 'over') return true
     const actor = turn.player
     if (driver.expectToast) {
@@ -578,4 +648,112 @@ export async function expectHostControls(page: Page, isHost: boolean, who: strin
       )
       .toBe(true)
   }
+}
+
+export async function turnHolder(players: Player[], timeoutMs = 15_000): Promise<Player> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const states = await Promise.all(players.map((player) => pageState(player.page)))
+    const holders = players.filter((_, index) => states[index].turn)
+    if (!states.some((state) => state.pause !== null) && holders.length === 1) return holders[0]
+    await players[0].page.waitForTimeout(100)
+  }
+  throw new Error(`No single turn holder within ${timeoutMs} ms.\n${await describeTable(players)}`)
+}
+
+export async function expectTurnOn(players: Player[], holder: Player): Promise<void> {
+  for (const player of players) {
+    if (player === holder) {
+      await expect(tid(player.page, 'my-status'), `${player.name} sees their own turn`).toHaveAttribute('data-turn', 'true')
+    } else {
+      await expect(tid(player.page, 'my-status'), `${player.name} is not the turn holder`).toHaveAttribute('data-turn', 'false')
+      await expect(player.page.locator(`[data-testid="opponent-chip"][data-player-id="${holder.id}"]`), `${player.name} sees ${holder.name}'s turn on the chip`).toHaveAttribute('data-turn', 'true')
+      await expect(player.page.locator('[data-testid="opponent-chip"][data-turn="true"]'), `${player.name} sees one turn chip`).toHaveCount(1)
+    }
+  }
+}
+
+export async function liftedIds(page: Page): Promise<number[]> {
+  return tid(page, 'lifted-card').evaluateAll((els) => els.map((el) => Number(el.getAttribute('data-card-id'))))
+}
+
+export async function cardIds(page: Page, testId: string): Promise<number[]> {
+  return tid(page, testId).evaluateAll((els) => els.map((el) => Number(el.getAttribute('data-card-id'))))
+}
+
+export async function naturalStacks(page: Page): Promise<Stack[]> {
+  return (await handStacks(page)).filter((stack) => stack.rank !== 'joker')
+}
+
+export async function expectPileEverywhere(players: Player[], expected: number, context: string): Promise<void> {
+  for (const player of players) {
+    await expect(tid(player.page, 'pile-count'), `${player.name} pile ${context}`).toHaveText(new RegExp(`(^|\\D)${expected}(\\D|$)`))
+  }
+}
+
+export async function callCards(player: Player, liftRank: string, callRank: Rank, wanted: number): Promise<number[]> {
+  const { page } = player
+  await clearSelection(page)
+  const count = await lift(page, liftRank, wanted)
+  expect(count, `${player.name} lifted ${wanted} ${liftRank}`).toBe(wanted)
+  const ids = await liftedIds(page)
+  await tid(page, 'btn-call').click()
+  await page.locator(`[data-testid="rank-option"][data-rank="${callRank}"]`).click()
+  await tid(page, 'btn-confirm-call').click()
+  await expect(tid(page, 'lifted-card'), `${player.name}'s selection clears after the call`).toHaveCount(0)
+  return ids
+}
+
+export async function playCards(player: Player, liftRank: string, wanted: number): Promise<number[]> {
+  const { page } = player
+  await clearSelection(page)
+  const count = await lift(page, liftRank, wanted)
+  expect(count, `${player.name} lifted ${wanted} ${liftRank}`).toBe(wanted)
+  const ids = await liftedIds(page)
+  await tid(page, 'btn-play').click()
+  await expect(tid(page, 'lifted-card'), `${player.name}'s selection clears after the play`).toHaveCount(0)
+  return ids
+}
+
+export async function challengeAs(player: Player): Promise<void> {
+  await expect(tid(player.page, 'btn-challenge'), `${player.name} holds the challenge right`).toBeVisible()
+  await tid(player.page, 'btn-challenge').click()
+  await tid(player.page, 'btn-confirm-challenge').click()
+}
+
+export async function countdownSeconds(locator: Locator): Promise<number> {
+  const text = (await locator.textContent()) ?? ''
+  const match = text.match(/(\d+)/)
+  if (!match) throw new Error(`countdown has no number: "${text}"`)
+  return Number(match[1])
+}
+
+export async function expectNoTurnActions(players: Player[], context: string): Promise<void> {
+  for (const player of players) {
+    for (const id of ['btn-call', 'btn-play', 'btn-pass', 'btn-challenge']) {
+      await expect(tid(player.page, id), `${player.name} has no ${id} ${context}`).toHaveCount(0)
+    }
+  }
+}
+
+export async function expectClaimsCount(players: Player[], count: number, context: string): Promise<void> {
+  for (const player of players) {
+    await expect(tid(player.page, 'btn-claim-log'), `${player.name} claim count ${context}`).toContainText(new RegExp(`\\(${count}\\)`))
+  }
+}
+
+export async function waitToastsGone(players: Player[]): Promise<void> {
+  for (const player of players) {
+    await expect(tid(player.page, 'turn-toast'), `${player.name}'s earlier turn toast fades`).toHaveCount(0, { timeout: 8_000 })
+  }
+}
+
+export async function startWithTimer(host: Player, players: Player[], seconds: number): Promise<void> {
+  await chooseTimer(host.page, seconds)
+  for (const player of players) {
+    const select = tid(player.page, 'select-timer')
+    if ((await select.count()) > 0) await expect(select, `${player.name} sees the ${seconds} s timer`).toHaveValue(new RegExp(String(seconds)))
+    else await expect(tid(player.page, 'screen-lobby'), `${player.name} sees the ${seconds} s timer`).toContainText(new RegExp(`(^|\\D)${seconds}(\\D|$)`))
+  }
+  await startMatch(host, players)
 }

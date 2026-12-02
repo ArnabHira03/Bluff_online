@@ -161,7 +161,11 @@ def test_match_snapshot_has_exact_keys(harness):
         "podium_size",
         "is_over",
         "ranking",
+        "turn_ends_in",
+        "pause",
     }
+    assert view["match"]["turn_ends_in"] is None
+    assert view["match"]["pause"] is None
     for seat in view["match"]["seats"]:
         assert set(seat) == {"player_id", "nickname", "card_count", "connected", "status", "place"}
     for card in view["match"]["hand"]:

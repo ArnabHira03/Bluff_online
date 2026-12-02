@@ -4,19 +4,31 @@ import type { Card, ClientAction, Rank, Snapshot } from '../protocol'
 import { ActionBar } from './ActionBar'
 import { ClaimLog } from './ClaimLog'
 import { Hand } from './Hand'
+import { Countdown } from './Countdown'
 import { OpponentsStrip } from './OpponentsStrip'
 import { Pile } from './Pile'
+import { RevealOverlay, ReviewBanner, ReviewOverlay } from './Pause'
 import { TurnToast } from './TurnToast'
+import { useElapsed } from './useElapsed'
 import {
   availableActions,
   buildStacks,
+  canSkipReview,
   clearSelection,
+  countdownLimitMs,
   dropCard,
   liftFromStack,
+  nicknameOf,
+  pauseKey,
+  pauseScreen,
   pruneSelection,
+  secondsLeft,
+  turnCountdownHolder,
   turnText,
   yourStatusText,
 } from './logic'
+
+const NO_MATCH = {}
 
 const NO_CARDS: Card[] = []
 
@@ -33,6 +45,8 @@ export function GameScreen({ snapshot, send, turnToast }: GameScreenProps): JSX.
   const [seenHand, setSeenHand] = useState(hand)
   const [logOpen, setLogOpen] = useState(false)
   const [seenToast, setSeenToast] = useState(turnToast)
+  const [skipped, setSkipped] = useState<string | null>(null)
+  const elapsed = useElapsed(match ?? NO_MATCH, match === null ? 0 : countdownLimitMs(match))
   const [toastKey, setToastKey] = useState<number | null>(
     turnToast > 0 && match !== null && match.turn === snapshot.you ? turnToast : null,
   )
@@ -46,6 +60,9 @@ export function GameScreen({ snapshot, send, turnToast }: GameScreenProps): JSX.
     setToastKey(turnToast)
   }
 
+  const pause = match?.pause ?? null
+  if (pause === null && skipped !== null) setSkipped(null)
+
   if (match === null) return <div data-testid="screen-game" />
 
   const lifted = pruneSelection(selection, hand)
@@ -56,6 +73,16 @@ export function GameScreen({ snapshot, send, turnToast }: GameScreenProps): JSX.
     if (lifted.length === 0) return
     send({ type: 'call_play', card_ids: lifted, rank })
     setSelection(clearSelection())
+  }
+  const screen = pauseScreen(pause, snapshot.you)
+  const pauseSeconds = pause === null ? 0 : secondsLeft(pause.ends_in, elapsed)
+  const countdownFor = turnCountdownHolder(match)
+  const turnSeconds = match.turn_ends_in === null ? 0 : secondsLeft(match.turn_ends_in, elapsed)
+  const myTurn = match.turn === snapshot.you
+  const skipReview = () => {
+    if (!canSkipReview(pause, snapshot.you, skipped)) return
+    setSkipped(pauseKey(pause))
+    send({ type: 'skip_review' })
   }
   const play = () => {
     if (lifted.length === 0) return
@@ -77,10 +104,22 @@ export function GameScreen({ snapshot, send, turnToast }: GameScreenProps): JSX.
           {logOpen ? 'Hide claims' : `Claims (${match.claim_log.length})`}
         </button>
       </div>
-      <OpponentsStrip match={match} you={snapshot.you} />
+      {screen === 'banner' && pause?.reviewer != null && (
+        <ReviewBanner reviewer={nicknameOf(match.seats, pause.reviewer)} seconds={pauseSeconds} />
+      )}
+      <OpponentsStrip match={match} you={snapshot.you} countdownFor={countdownFor} turnSeconds={turnSeconds} />
       <Pile match={match} turnLine={turnText(snapshot)} />
       <div className="mt-auto flex flex-col border-t border-gray-300 pt-2">
-        <div className="px-2 pb-2 text-sm font-semibold">{yourStatusText(snapshot)}</div>
+        <div
+          data-testid="my-status"
+          data-turn={myTurn ? 'true' : 'false'}
+          className="flex items-center justify-between gap-2 px-2 pb-2 text-sm font-semibold"
+        >
+          <span>{yourStatusText(snapshot)}</span>
+          {myTurn && countdownFor === snapshot.you && (
+            <Countdown seconds={turnSeconds} testId="turn-countdown" warn playerId={snapshot.you} />
+          )}
+        </div>
         <Hand
           hand={hand}
           stacks={stacks}
@@ -100,6 +139,15 @@ export function GameScreen({ snapshot, send, turnToast }: GameScreenProps): JSX.
       </div>
       {logOpen && <ClaimLog match={match} onClose={() => setLogOpen(false)} />}
       {toastKey !== null && <TurnToast key={toastKey} />}
+      {screen === 'reveal' && pause !== null && <RevealOverlay pause={pause} seats={match.seats} seconds={pauseSeconds} />}
+      {screen === 'review' && pause?.review_cards != null && (
+        <ReviewOverlay
+          cards={pause.review_cards}
+          seconds={pauseSeconds}
+          skipped={!canSkipReview(pause, snapshot.you, skipped)}
+          onSkip={skipReview}
+        />
+      )}
     </div>
   )
 }

@@ -138,22 +138,32 @@ def test_failed_challenge_reveal_and_pile_review(harness):
     }
     for player in players:
         events, view = result[player.player_id]
-        assert of_type(events, "reveal") == [expected_reveal]
-        reviews = of_type(events, "pile_review")
-        if player is challenger:
-            assert reviews == [{"type": "pile_review", "cards": [card_json(c) for c in played]}]
-            assert events.index(expected_reveal) < events.index(reviews[0])
-        else:
-            assert reviews == []
-        assert view["match"]["claim_log"] == []
+        assert events == [expected_reveal]
+        assert view["match"]["claim_log"] == [
+            {"player": lead.player_id, "kind": "play", "count": 1, "call": True, "timed_out": False}
+        ]
         assert view["match"]["pile_count"] == 0
+        assert view["match"]["pause"]["kind"] == "reveal"
     challenger_view = result[challenger.player_id][1]
     hand_ids = {c["id"] for c in challenger_view["match"]["hand"]}
     assert set(card_ids) <= hand_ids
+    harness.advance(harness.reveal_seconds)
+    result = harness.collect(players)
+    for player in players:
+        events, view = result[player.player_id]
+        if player is challenger:
+            assert events == [{"type": "pile_review", "cards": [card_json(c) for c in played]}]
+        else:
+            assert events == []
+        assert view["match"]["pause"]["kind"] == "review"
+    challenger.send({"type": "skip_review"})
+    result = harness.collect(players)
     new_lead = match.turn
     for player in players:
-        toasts = of_type(result[player.player_id][0], "turn_toast")
-        assert len(toasts) == (1 if player.player_id == new_lead else 0)
+        events, view = result[player.player_id]
+        assert events == ([{"type": "turn_toast"}] if player.player_id == new_lead else [])
+        assert view["match"]["claim_log"] == []
+        assert view["match"]["pause"] is None
 
 
 def test_successful_challenge_pile_goes_to_placer(harness):
@@ -184,13 +194,19 @@ def test_successful_challenge_pile_goes_to_placer(harness):
                 "pile_taker": second.player_id,
             }
         ]
-        reviews = of_type(events, "pile_review")
-        if player is second:
-            assert reviews == [{"type": "pile_review", "cards": pile}]
-        else:
-            assert reviews == []
+        assert of_type(events, "pile_review") == []
         assert seat_of(view, second.player_id)["card_count"] == len(match.hands[second.player_id])
     assert match.cards[first_ids[0]] in match.hands[second.player_id]
+    harness.advance(harness.reveal_seconds)
+    result = harness.collect(players)
+    for player in players:
+        events, view = result[player.player_id]
+        if player is second:
+            assert of_type(events, "pile_review") == [{"type": "pile_review", "cards": pile}]
+            assert view["match"]["pause"]["review_cards"] == pile
+        else:
+            assert of_type(events, "pile_review") == []
+            assert view["match"]["pause"]["review_cards"] is None
 
 
 def test_challenge_against_leaver_sets_pile_aside(harness):
