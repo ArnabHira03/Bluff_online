@@ -5,24 +5,160 @@ Owner of architecture: main agent. Sub-agents propose interface changes in the l
 
 Global rule: no code comments, no docstrings, no inline explanatory notes in any file.
 
-## Plan: Phase 1 (rules engine)
+## Plan: Phase 2 (rooms and lobby over REST + WebSocket)
 
 | ID | Task | Owner | Status | Depends on |
 |---|---|---|---|---|
-| P1-SETUP | pytest dev dependency, `[tool.pytest.ini_options]` | main | done | none |
-| P1-ENGINE | Implement `src/bluff/engine/` to the interface below | engine-agent | done | none |
-| P1-TESTS | Write `tests/engine/` from the rules and the interface below, then run against P1-ENGINE | test-agent | done | interface only; runs after P1-ENGINE |
-| P1-INTEGRATE | Resolve test vs engine disagreements, full test run | main | done | P1-ENGINE, P1-TESTS |
+| P2-SETUP | Add `fastapi`, `uvicorn[standard]`, dev `httpx` | main | done | none |
+| P2-SERVER | Implement `src/bluff/server/**` and `bluff.main()` to the Server interface below | server-agent | done | P2-SETUP |
+| P2-TESTS | Write `tests/server/**` from the Server interface, then run against P2-SERVER | server-test-agent | done | interface only; runs after P2-SERVER |
+| P2-INTEGRATE | Resolve disagreements, full test run, check for comments | main | done | P2-SERVER, P2-TESTS |
 
-File ownership:
-- engine-agent: `src/bluff/engine/**` only.
-- test-agent: `tests/**` only.
+Out of scope for Phase 2 (do not build): reveal/pile-review pauses and `skip_review` behaviour, turn timer countdown and timeouts (Phase 4), SQLite and real leaderboard/match data (Phase 5), the web app (Phase 3), serving built files and the tunnel (Phase 6).
+
+File ownership (Phase 2):
+- server-agent: `src/bluff/server/**`, `src/bluff/__init__.py`.
+- server-test-agent: `tests/server/**`.
+- Nobody touches `src/bluff/engine/**` or `tests/engine/**`. If the engine looks wrong, log it; main decides.
 - main: `pyproject.toml`, `uv.lock`, `COORDINATION.md` Plan and Interfaces sections, `Discussions/**`.
 - Everyone may append to the Messages/log section.
 
-Verify: `uv run pytest` from the repo root.
+Verify: `uv run pytest` from the repo root (engine suite must stay green).
 
-## Interfaces
+## Plan: Phase 1 (rules engine), closed
+
+P1-SETUP, P1-ENGINE, P1-TESTS, P1-INTEGRATE all done. 321 tests passing. Engine interface below is still binding.
+
+## Interfaces: Server (Phase 2)
+
+Package `bluff.server`. Exports `create_app` and `RoomManager` from `bluff/server/__init__.py`.
+
+```python
+def create_app(manager: RoomManager | None = None) -> FastAPI
+class RoomManager:
+    def __init__(self, clock: Callable[[], float] = time.monotonic, rng: random.Random | None = None) -> None
+    rooms: dict[str, Room]
+    def sweep(self) -> list[str]
+class Room:
+    code: str
+    phase: Literal["lobby", "playing", "results"]
+    host: str | None
+    match: Match | None
+```
+
+- `create_app()` with no argument makes its own `RoomManager`. Tests pass a manager built with a seeded `rng` and a fake `clock` so they can inspect `manager.rooms[code].match` and drive `sweep()`.
+- The `rng` is used for room codes, player ids, tokens may use `secrets`, and is passed to `Match.new` so deals are reproducible.
+- The app runs `manager.sweep()` every 60 s from a lifespan background task. `sweep()` deletes rooms where nobody has been connected for 1800 s (by `clock`) and returns the deleted codes. A room whose members list becomes empty is deleted immediately, not by the sweep.
+- `bluff.main()` runs `uvicorn.run("bluff.server:create_app", factory=True, host=os.environ.get("BLUFF_HOST", "127.0.0.1"), port=int(os.environ.get("BLUFF_PORT", "8000")))`.
+- All room logic is synchronous and runs on the event loop without awaiting between reading state, changing it and building the outgoing messages, so no locks are needed.
+
+### Identity
+
+- Room code: 4 characters from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`, unique among live rooms. Every route and the WebSocket accept the code in any case and upper-case it.
+- Player id: a short public id (8 hex chars), used everywhere in messages and as the engine player id.
+- Player token: secret (`secrets.token_urlsafe(16)`). Never appears in any snapshot or event.
+- Nickname: trimmed, 1 to 20 characters after trimming. Unique within a room, compared case-insensitively. The original casing is kept for display.
+- Members: the players currently belonging to the room, in join order. Max 12.
+
+### REST
+
+All bodies and responses are JSON. Errors use FastAPI's `{"detail": "<message>"}`.
+
+| Route | Success | Errors |
+|---|---|---|
+| `POST /api/rooms` body `{"nickname"}` | 200 `{"code", "token", "player_id"}`; creator is host | 422 bad nickname |
+| `POST /api/rooms/{code}/join` body `{"nickname"}` | 200 `{"code", "token", "player_id"}` | 404 `"room not found"`; 409 `"match started"` (phase is not lobby), `"room full"`, `"nickname taken"`; 422 bad nickname |
+| `GET /api/rooms/{code}` | 200 `{"code", "exists", "joinable", "player_count"}`. Unknown room: `exists=false, joinable=false, player_count=0` | none |
+| `GET /api/health` | 200 `{"status": "ok"}` | none |
+| `GET /api/leaderboard` | 200 `[]` until Phase 5 | none |
+| `GET /api/matches` | 200 `[]` until Phase 5 | none |
+
+`joinable` is true only in the lobby phase with fewer than 12 members. `player_count` is the member count.
+
+### WebSocket `/ws/rooms/{code}?token=<token>`
+
+Connecting:
+- The server always accepts the socket. Unknown room or a token that is not a current member: send `{"type": "error", "seq": null, "message": "invalid room or token"}` and close with code 4001.
+- A valid connection marks the member connected and sends snapshots to every connected member.
+- If the same member already has an open socket, the old one is closed with code 4000 and the new one replaces it.
+- Disconnecting marks the member disconnected (seat kept) and sends snapshots to the others. If the host disconnects, the host passes to the longest-connected connected member, if any.
+
+Client → server: JSON object `{"type": str, "seq": int, ...}`.
+
+- `seq` is per connection and must increase. A message whose `seq` is less than or equal to the last `seq` seen on that connection is ignored silently (no reply, no snapshot). A message without an integer `seq`, or that is not a JSON object, gets `error` with `seq: null` and does not move the last seq. Every other message moves the last seq, even if it then fails.
+- The last seq resets on every new connection.
+
+| type | Extra fields | Allowed when |
+|---|---|---|
+| `kick` | `player_id` | Host only. Lobby: any member except the host. Playing: only a disconnected member who is still in the match and not finished; applied as an engine `leave` and they are removed from the room. Not in results. |
+| `settings` | `turn_timer`: `null`, `15`, `30` or `60` | Host only, lobby only. Stored for Phase 4. |
+| `start` | none | Host only, lobby only, 3 to 12 members. Seats are members in join order. `Match.new(member_ids, rng)`. Phase becomes `playing`. |
+| `rematch` | none | Host only, results only. Phase becomes `lobby`, match cleared, members kept, settings kept. |
+| `call_play` | `card_ids: list[int]`, `rank: str` (`"2"`..`"10"`, `"J"`, `"Q"`, `"K"`, `"A"`) | Playing. Unknown rank string gets error `"invalid rank"`. |
+| `play` | `card_ids: list[int]` | Playing. |
+| `pass` | none | Playing. |
+| `challenge` | none | Playing. |
+| `skip_review` | none | Phase 4. For now always error `"nothing to review"`. |
+| `leave` | none | Any phase. Lobby/results: removed from the room. Playing and still in the match and not finished: engine `leave`, then removed from the room. Playing and finished or already a leaver: removed from the room only. The leaving socket is closed with code 1000 after the update is sent to the others. |
+
+- Unknown `type` gets error `"unknown action"`. Missing or wrongly typed fields get error `"invalid message"`.
+- `ActionError.message` is sent as the error message for engine rejections. Server-level rejections use: `"not host"`, `"not in lobby"`, `"not playing"`, `"not in results"`, `"need 3 to 12 players"`, `"cannot kick yourself"`, `"no such player"`, `"player is connected"`.
+- A rejected action changes nothing and produces only the `error` to the sender (no snapshots).
+- Removing a member (leave, kick): if they were host, the host passes to the longest-connected connected member, else to the first remaining member in join order. If no members remain the room is deleted.
+- Kick: the kicked socket gets `{"type": "kicked"}` and is closed with code 4003. Their token stops working.
+- When the match ends, phase becomes `results`.
+
+Server → client:
+
+```
+{"type": "snapshot", "snapshot": Snapshot}
+{"type": "reveal", "challenger": pid, "placer": pid, "cards": [Card], "success": bool, "pile_taker": pid | null}
+{"type": "pile_review", "cards": [Card]}
+{"type": "turn_toast"}
+{"type": "error", "seq": int | null, "message": str}
+{"type": "kicked"}
+```
+
+- `Card` is `{"id": int, "rank": str | null, "suit": str | null}` (`null` rank and suit for a Joker).
+- After a successful action: first the one-off events, then a snapshot to every connected member.
+- `reveal` goes to every connected member on each `Challenged`. `pile_taker` is the `PileTaken` player in the same action, or `null` if the pile was set aside.
+- `pile_review` goes only to the `PileTaken` player, with `PileTaken.cards` in play order.
+- `turn_toast` goes to the player named by each `TurnStarted` in the action's events.
+
+Snapshot (built per recipient; never contains another player's cards or any token):
+
+```
+{
+  "code": str,
+  "phase": "lobby" | "playing" | "results",
+  "host": pid | null,
+  "settings": {"turn_timer": null | 15 | 30 | 60},
+  "you": pid,
+  "members": [{"player_id", "nickname", "connected": bool}],
+  "match": null | {
+    "seats": [{"player_id", "nickname", "card_count": int, "connected": bool,
+               "status": "active" | "pending" | "finished" | "leaver", "place": int | null}],
+    "lead": pid | null,
+    "turn": pid | null,
+    "challenge_right": pid | null,
+    "last_placer": pid | null,
+    "round_rank": str | null,
+    "pile_count": int,
+    "claim_log": [{"player": pid, "kind": "play" | "pass", "count": int | null, "call": bool, "timed_out": bool}],
+    "hand": [Card],
+    "podium_size": int,
+    "is_over": bool,
+    "ranking": null | [{"player_id", "nickname", "result": "placed" | "unplaced" | "leaver", "place": int | null}]
+  }
+}
+```
+
+- `members` in join order. `match.seats` in seat order and keeps leavers (with their nickname) after they leave the room; `connected` is false for anyone not a current connected member.
+- `hand` is the recipient's own hand, sorted by rank order 2→A then Jokers, then by id. Empty if the recipient has no seat.
+- `claim_log` is the current round's plays and passes in order, built from `Played` and `Passed` events, and cleared on every `RoundStarted`. A play has `count = len(card_ids)`; a pass has `count = null`. Round rank is in `round_rank`, not repeated per entry.
+- `ranking` is `match.ranking()` once `is_over`, else `null`.
+
+## Interfaces: Engine (Phase 1)
 
 Package: `bluff.engine`. Pure Python 3.11 stdlib. No I/O, no asyncio, no printing. Everything below is importable from `bluff.engine` directly.
 
@@ -211,3 +347,13 @@ Event ordering for a turn, as a guide: the action's own event (`Played`/`Passed`
 - [P1-ENGINE] Engine ready: `src/bluff/engine/` (cards, errors, events, match, `__init__` re-exports). Randomised smoke run of 1000 full matches across 3/4/5/9/12 players passed (conservation, termination, ranking, invalid actions leave state unchanged). `uv run pytest`: 221 passed.
 - [P1-TESTS] Suite written: 10 test files in `tests/engine/` (321 tests incl. parametrized). `uv run pytest -q` against the ready engine: 321 passed. One test bug found and fixed in my own suite; no suspected engine bugs. Note: suite tolerates engine interpretations (1)-(6) above; `assert_match_ended` asserts `MatchEnded` is the last event and no `RoundStarted`/`TurnStarted` is emitted in the ending action.
 - [main] P1-INTEGRATE: reviewed match.py against House_rules, `uv run pytest` 321 passed, no comments in src or tests. Engine interpretations 1-6 from [P1-ENGINE] accepted. Phase 1 closed.
+
+### Phase 2
+
+- [main] Phase 2 kicked off on branch `implementation-p2`. Server interface above is binding. Decisions made by main where the docs are open: kick during a match is allowed only for a disconnected player and acts as a leave (Q18); rematch returns the room to the lobby rather than dealing at once; seq is tracked per connection; leaderboard and matches return `[]` until Phase 5; `skip_review` errors until Phase 4.
+- [P2-SERVER] Interpretations where the Server interface is silent: (1) check order per action is field validation (`"invalid message"`), then `"not host"`, then phase, then target/engine. (2) Join check order: 404, `"match started"`, `"room full"`, bad nickname (422 `"invalid nickname"`), `"nickname taken"`; create returns 422 `"invalid nickname"`. (3) Kick in results returns `"not in lobby"`. (4) Kick during playing of a disconnected finished member is passed to engine `leave`, so the error is the engine's `"finished players cannot leave"`. (5) Non-JSON / non-object / missing-int-seq messages get `{"type":"error","seq":null,"message":"invalid message"}`; a non-string `type` gets `"invalid message"`. (6) `skip_review` errors `"nothing to review"` in every phase. (7) Host disconnecting with nobody else connected keeps the host. A reconnect counts as a new connection for "longest-connected" (connection start resets). (8) The idle clock for `sweep()` starts at room creation and restarts whenever the last connected member disconnects or is removed. (9) The leaver of a `leave` gets no snapshot, only the 1000 close. (10) `GET /api/rooms/{code}` for an unknown room echoes the upper-cased code. (11) Messages from a replaced, kicked or left socket are ignored. Outgoing messages go through a per-socket queue and writer task so ordering per socket matches the order room logic produced them. Delivery uses `loop.call_soon_threadsafe` on the socket's own loop because Starlette's TestClient runs each WebSocket on its own event-loop thread (a plain `put_nowait` from another socket's loop caused intermittent hangs in tests).
+- [P2-SERVER] Ready: `src/bluff/server/{__init__,app,rooms,snapshots}.py`, `bluff.main()` runs uvicorn per the interface. `uv run pytest`: 491 passed (321 engine + 170 tests/server), stable over 3 runs. Smoke script with TestClient (full random 4-player matches over 60 seeds in one process, hand privacy and token checks on every snapshot, kick lobby/playing, leave, rematch, duplicate/stale seq, invalid token 4001, replace 4000, host transfer, sweep) passes; real uvicorn run checked for REST, 1000 and 4001 closes. No comments or docstrings.
+- [P2-TESTS] Suite written in `tests/server/`: `conftest.py`, `server_helpers.py`, `test_rest.py`, `test_ws_connect.py`, `test_ws_protocol.py`, `test_ws_lobby.py`, `test_ws_match.py`, `test_privacy.py`, `test_sweep.py` (170 tests incl. parametrized). Receives use a timed read on the TestClient socket so a missing message fails instead of hanging; "no message" is checked with a 0.25 s quiet window plus seq sentinels. `uv run pytest`: 491 passed (321 engine + 170 server), stable over 3 runs. No suspected server bugs. One test bug found and fixed in my own suite (seq-reset test disconnected the host, which correctly moved host away).
+- [P2-TESTS] Assumptions where the interface is open (tests written to tolerate or to match these): (1) REST join does not necessarily broadcast; tests do all joins before connecting sockets. (2) `start` sends `turn_toast` to the first lead (from `Match.new`'s initial `TurnStarted`); asserted. (3) `settings` with an int outside {15,30,60} or a non-int gets `"invalid message"`; asserted. (4) Kick in results: any `error`, message not asserted (server sends `"not in lobby"`). (5) Turn actions in results: `"not playing"` or `"match is over"` accepted. (6) A `pass` entry in `claim_log` has `call: false`; asserted. (7) Missing or non-string `type`: `"invalid message"` or `"unknown action"` accepted. (8) Host disconnecting with nobody else connected: host not asserted. (9) Sweep boundary: kept at 1799 s idle, deleted at 1801 s; exactly 1800 not tested. (10) Leaver of `leave` may receive messages before the 1000 close, but no `error`.
+- [main] P2-INTEGRATE: reviewed `rooms.py`, `snapshots.py`, `app.py` against the Server interface. `uv run pytest`: 491 passed (321 engine + 170 server). Live check with `uv run bluff` on a real uvicorn: health, create (nickname trimmed), lower-case code lookup and case-insensitive nickname clash all correct. No comments or docstrings. Interpretations [P2-SERVER] 1-11 and [P2-TESTS] assumptions 1-10 accepted. Known limit until Phase 4: with no turn timer, a disconnected turn holder stalls the match until they return or the host kicks them. Phase 2 closed.
+- [P2-SERVER] Late fix after the ready note: `app.py` delivery now schedules every outgoing message with `call_soon_threadsafe` on the receiving socket's own loop (TestClient runs each socket on its own thread; the earlier direct `put_nowait` hung my smoke run intermittently, about 1 in 10 seeds). Re-verified: `uv run pytest` 491 passed x3, smoke 60 seeds in one process OK. Main may want to re-glance `app.py` since P2-INTEGRATE may predate this change.
