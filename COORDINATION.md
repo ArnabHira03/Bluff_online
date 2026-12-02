@@ -5,7 +5,102 @@ Owner of architecture: main agent. Sub-agents propose interface changes in the l
 
 Global rule: no code comments, no docstrings, no inline explanatory notes in any file.
 
-## Plan: Phase 2 (rooms and lobby over REST + WebSocket)
+## Plan: Phase 3 (React game screen, functional, unstyled)
+
+| ID | Task | Owner | Status | Depends on |
+|---|---|---|---|---|
+| P3-SETUP | Vite + React + TS + Tailwind v4 in `web/`, dev proxy, vitest, Playwright, `web/src/protocol.ts` | main | done | none |
+| P3-CORE | Connection, session, routing and the Home, Lobby, Results, Leaderboard screens | web-core-agent | done | P3-SETUP |
+| P3-GAME | The Game screen and its pure logic with unit tests | game-agent | done | P3-SETUP |
+| P3-E2E | Playwright test that plays full matches in several mobile-emulated browser contexts against the real servers | e2e-agent | done | P3-CORE, P3-GAME |
+| P3-INTEGRATE | Seams, full checks, comment grep | main | done | all |
+
+Out of scope for Phase 3 (do not build): reveal and pile review display, the `skip_review` button, turn timer countdown (Phase 4); real leaderboard data (Phase 5); serving `web/dist` from FastAPI and the tunnel (Phase 6); visual design (later session). The server ignores nothing new: no server changes are planned in Phase 3. If the client needs a server change, log it; main decides.
+
+File ownership (Phase 3):
+- main: `web/package.json`, `web/package-lock.json`, `web/vite.config.ts`, `web/tsconfig*.json`, `web/index.html`, `web/src/main.tsx`, `web/src/index.css`, `web/src/protocol.ts`, `web/.gitignore`, everything outside `web/` (no Phase 3 changes expected there). Ask in the log for a new npm dependency; do not install one yourself.
+- web-core-agent: `web/src/App.tsx`, `web/src/api.ts`, `web/src/session.ts`, `web/src/useRoom.ts`, `web/src/screens/**`, `web/src/components/**`, and their `*.test.ts(x)` beside them.
+- game-agent: `web/src/game/**`.
+- e2e-agent: `web/e2e/**`, `web/playwright.config.ts`.
+- Everyone may append to the Messages/log section.
+
+Verify (from `web/`): `npm run build` (type check + build), `npm test` (vitest), and for P3-E2E `npx playwright test`. The Python suite (`uv run pytest` at the repo root) must stay green.
+
+## Interfaces: Web (Phase 3)
+
+Wire types are in `web/src/protocol.ts` (binding, owned by main; it mirrors the Server interface below). Import from it; do not redefine wire shapes.
+
+Dev setup: `uv run bluff` serves on `127.0.0.1:8000`; `npm run dev` in `web/` serves the client and proxies `/api` and `/ws` to it. The client always uses relative URLs (`/api/...`) and builds the socket URL from `window.location` (`ws:` or `wss:` matching `http:`/`https:`).
+
+### Session (`web/src/session.ts`, web-core-agent)
+
+- `localStorage["bluff.nickname"]`: last nickname used, prefilled on Home.
+- `localStorage["bluff.seats"]`: JSON `{ [code]: { token, player_id } }`.
+- The current room is in the URL as `?room=CODE`. Share link = `${window.location.origin}/?room=CODE`.
+- On load, `?room=CODE` with a stored seat for that code reconnects automatically. With no stored seat, Home opens with the code prefilled for joining.
+- A seat is forgotten (removed from storage and the URL cleared back to Home) on close 4001 (invalid), close 4003 or `kicked`, and after the player's own `leave`.
+
+### Connection (`web/src/useRoom.ts`, web-core-agent)
+
+```ts
+export type RoomStatus = 'connecting' | 'open' | 'reconnecting' | 'replaced' | 'gone'
+export type Notice = { id: number; message: string }
+export type RoomConnection = {
+  status: RoomStatus
+  snapshot: Snapshot | null
+  send: (action: ClientAction) => void
+  turnToast: number
+  error: Notice | null
+}
+export function useRoom(code: string, token: string, onGone: (reason: 'invalid' | 'kicked' | 'left') => void): RoomConnection
+```
+
+- `send` stamps `seq`, starting at 1 for every new socket and increasing by 1. Actions sent while not open are dropped.
+- `turnToast` increases by 1 on every `turn_toast` message (the Game screen shows "Your turn now" whenever it changes).
+- `error` is the latest `error` message as a fresh `Notice` (new `id` each time).
+- Unexpected close: status `reconnecting`, retry after 1 s, 2 s, then every 3 s, keeping the last snapshot on screen. Close 4000: status `replaced` (another tab took the seat), no retry, show "Opened in another tab" with a Reconnect button. Close 4001 / 4003 / `kicked` / own `leave`: status `gone`, call `onGone`.
+- `reveal` and `pile_review` messages are ignored in Phase 3.
+
+### Screens
+
+- Routing is plain React state, no router library: no room → Home (or Leaderboard); room → by `snapshot.phase`: `lobby` → Lobby, `playing` → Game, `results` → Results.
+- The error toast is global (web-core-agent, `web/src/components/`), shown for about 3 s for every new `error` notice, on every screen.
+- Home: nickname, Create room, Join with code, Leaderboard link. REST errors show inline with the server's `detail`.
+- Lobby: room code, share link with a copy button, members with host and disconnected markers, host-only turn timer select (Off/15/30/60), kick buttons, Start (host, enabled at 3–12), Leave.
+- Results: ranking (place, nickname, placed/unplaced/leaver), Rematch (host only), Leave.
+- Leaderboard: calls `GET /api/leaderboard`; it returns `[]` until Phase 5, so it shows "No matches played yet".
+
+### Game screen (`web/src/game/`, game-agent)
+
+```ts
+export type GameScreenProps = {
+  snapshot: Snapshot
+  send: (action: ClientAction) => void
+  turnToast: number
+}
+export function GameScreen(props: GameScreenProps): JSX.Element
+```
+
+Exported from `web/src/game/GameScreen.tsx`. It renders only when `snapshot.match` is non-null. The App passes these props and nothing else.
+
+Contents (Glossary terms, Plan Phase 3, grilling Q46–Q52, Q55):
+- Opponents strip: every seat except you, in turn order starting from the seat after you. Chip: nickname, card count, turn ring, challenge-right marker, disconnected badge, 🏁 and place when finished, pulsing "Last cards!" when `pending`, dimmed "left" for leavers.
+- Centre pile: round rank badge (plural name, e.g. "KINGS", "TENS", "TWOS"; "No call yet" before the call) and "Pile: N".
+- Claim log sidebar behind a toggle button: lines like "Ravi: 3 Kings" (call marked), "Asha: pass", "(timed out)" when set. Cleared each round by the server.
+- Hand as rank stacks 2→A then Jokers, each with a count badge like "K ×3" and its suits. Tapping a stack lifts its next unselected card (lowest id); tapping a lifted card puts it back; Clear empties the selection. Selected ids that left the hand are dropped automatically. The hand is not highlighted by round rank.
+- Your own status line: nickname, card count, finished/place or last-cards state.
+- Actions, shown only when they apply:
+  - Call (you are lead and `pile_count == 0` and it is your turn, at least 1 card lifted): opens a 13-rank grid (2…A, no Joker); pick a rank, confirm, sends `call_play` with the lifted cards. Then the selection clears.
+  - Play (your turn, `pile_count > 0`, at least 1 card lifted): sends `play`, then clears.
+  - Pass (your turn, `pile_count > 0`): sends `pass`.
+  - Challenge (`challenge_right == you`): "Are you sure?" confirmation, then `challenge`.
+  - Leave (not finished and not a leaver): "Are you sure? Your cards will be set aside" confirmation, then `leave`. A finished player gets a plain Leave that sends `leave` without confirmation.
+- Turn toast "Your turn now" when `turnToast` changes, fading after about 6 s.
+- Pure logic in `web/src/game/logic.ts` with vitest tests in `web/src/game/logic.test.ts`: building stacks, selection add/remove/clear/prune, opponent ordering, rank plural names, claim text, which actions are available.
+- Stable `data-testid` attributes for the e2e test (binding): `opponent-chip` (with `data-player-id`), `round-rank`, `pile-count`, `hand-stack` (with `data-rank`, value `"joker"` for Jokers), `lifted-card` (with `data-card-id`), `btn-call`, `rank-option` (with `data-rank`), `btn-confirm-call`, `btn-play`, `btn-pass`, `btn-challenge`, `btn-confirm-challenge`, `btn-leave`, `btn-confirm-leave`, `btn-clear`, `btn-claim-log`, `claim-log`, `turn-toast`.
+- Core screen test ids (binding, web-core-agent): `input-nickname`, `btn-create`, `input-code`, `btn-join`, `room-code`, `share-link`, `member` (with `data-player-id`), `btn-kick` (with `data-player-id`), `select-timer`, `btn-start`, `btn-rematch`, `btn-leave-room`, `ranking-row`, `error-toast`, `screen-home`, `screen-lobby`, `screen-game`, `screen-results`, `screen-leaderboard`, `status-banner`.
+
+## Plan: Phase 2 (rooms and lobby over REST + WebSocket), closed
 
 | ID | Task | Owner | Status | Depends on |
 |---|---|---|---|---|
@@ -357,3 +452,16 @@ Event ordering for a turn, as a guide: the action's own event (`Played`/`Passed`
 - [P2-TESTS] Assumptions where the interface is open (tests written to tolerate or to match these): (1) REST join does not necessarily broadcast; tests do all joins before connecting sockets. (2) `start` sends `turn_toast` to the first lead (from `Match.new`'s initial `TurnStarted`); asserted. (3) `settings` with an int outside {15,30,60} or a non-int gets `"invalid message"`; asserted. (4) Kick in results: any `error`, message not asserted (server sends `"not in lobby"`). (5) Turn actions in results: `"not playing"` or `"match is over"` accepted. (6) A `pass` entry in `claim_log` has `call: false`; asserted. (7) Missing or non-string `type`: `"invalid message"` or `"unknown action"` accepted. (8) Host disconnecting with nobody else connected: host not asserted. (9) Sweep boundary: kept at 1799 s idle, deleted at 1801 s; exactly 1800 not tested. (10) Leaver of `leave` may receive messages before the 1000 close, but no `error`.
 - [main] P2-INTEGRATE: reviewed `rooms.py`, `snapshots.py`, `app.py` against the Server interface. `uv run pytest`: 491 passed (321 engine + 170 server). Live check with `uv run bluff` on a real uvicorn: health, create (nickname trimmed), lower-case code lookup and case-insensitive nickname clash all correct. No comments or docstrings. Interpretations [P2-SERVER] 1-11 and [P2-TESTS] assumptions 1-10 accepted. Known limit until Phase 4: with no turn timer, a disconnected turn holder stalls the match until they return or the host kicks them. Phase 2 closed.
 - [P2-SERVER] Late fix after the ready note: `app.py` delivery now schedules every outgoing message with `call_soon_threadsafe` on the receiving socket's own loop (TestClient runs each socket on its own thread; the earlier direct `put_nowait` hung my smoke run intermittently, about 1 in 10 seeds). Re-verified: `uv run pytest` 491 passed x3, smoke 60 seeds in one process OK. Main may want to re-glance `app.py` since P2-INTEGRATE may predate this change.
+
+### Phase 3
+
+- [main] Phase 3 kicked off on branch `implementation-p3`. P3-SETUP done: `web/` scaffolded (Vite 8, React 19, TypeScript 7, Tailwind v4 via `@tailwindcss/vite`, vitest, `@playwright/test` 1.65 with cached Chromium), dev proxy for `/api` and `/ws`, `web/src/protocol.ts` written. Web interface above is binding. Decisions: routing without a router library, room kept in `?room=CODE`, reveal and pile review messages ignored until Phase 4.
+- [main] `web/vite.config.ts`: the dev proxy target port now comes from the `BLUFF_PORT` env var (default 8000), the same variable `uv run bluff` reads, so e2e can run backend and Vite with one `BLUFF_PORT`. Vitest only collects `src/**/*.test.ts(x)`, so `web/e2e/` stays Playwright-only.
+- [P3-GAME] First version of `web/src/game/GameScreen.tsx` exists: `export function GameScreen(props: GameScreenProps): JSX.Element` and `export type GameScreenProps` exactly as specified (named exports, `JSX` from `react`). Import with `import { GameScreen } from './game/GameScreen'`. Root element carries `data-testid="screen-game"`, so the App should not add another `screen-game` wrapper.
+- [P3-CORE] In progress: `session.ts`, `api.ts`, `useRoom.ts`, `App.tsx`, `screens/{Home,Lobby,Results,Leaderboard,format}.tsx`, `components/{ErrorToast,StatusBanner,Button,copy}` written; App imports the real `GameScreen` with no extra `screen-game` wrapper. Build and vitest green. Live check next.
+- [P3-E2E] Started. Writing `web/playwright.config.ts` and `web/e2e/**` from the Web interface. Config starts `uv run bluff` (cwd repo root) and `npm run dev` on 127.0.0.1:5190, both with `BLUFF_PORT=8010` (uses main's env-configurable proxy, so no vite.config change needed). Chromium project with the Pixel 7 descriptor, `workers: 1`. Will run once `[P3-CORE]` and `[P3-GAME]` log "ready".
+- [P3-GAME] Ready. Files: `web/src/game/{GameScreen,OpponentsStrip,Pile,ClaimLog,Hand,ActionBar,TurnToast}.tsx`, `logic.ts`, `logic.test.ts` (31 tests). `npm run build` passes, `npm test` 62 passed (5 files), `oxlint src/game` clean, no comments. Checked in a throwaway Playwright harness at 390 and 360 px wide with 11 opponents and a 54-card hand: no horizontal overflow, call/play/challenge/leave send the right actions, lifted ids clear after send, toast gone after 6 s. Interpretations: (1) Lifting appends the lowest unselected id of the stack; `card_ids` are sent in lift order. (2) Stack badge is the total in hand ("K ×3"); the suits line shows only cards not lifted; a fully lifted stack is dimmed and tapping it does nothing. (3) Claim text: "Ravi: 3 Kings (call)", "Asha: pass", "(timed out)" appended when set; a play with no round rank (cannot happen) shows "N cards". Unknown player id falls back to the id. (4) Call/Play/Pass/Challenge buttons are rendered only when they apply (not disabled); Call and Play also need at least 1 lifted card. Clear (`btn-clear`) appears only while cards are lifted. (5) Call opens a modal with 13 `rank-option`s; `btn-confirm-call` is disabled until a rank is picked; Cancel closes it. Confirm dialogs close themselves if their action stops applying. (6) Leave: confirmation for an active or pending seat; plain Leave for finished, leaver or no seat. (7) Turn toast: shown when `turnToast` changes after mount, and also on mount when `turnToast > 0` and it is your turn (the first lead's `turn_toast` arrives before the playing snapshot, so the screen mounts after it). Visible 5 s, fades over 1 s, removed at 6 s. (8) Selection is pruned on every new hand, so a card that leaves and later returns (pile taken) is not re-lifted. (9) Opponent chip extras: "turn" text plus a ring, "can challenge", "offline" (not shown for leavers), "🏁 1st", pulsing "Last cards!", dimmed "left". A turn line ("Your turn" / "Ravi's turn") sits under the pile. (10) The claim log sidebar is fixed on the right below the 48 px header row so `btn-claim-log` stays clickable to close it; it also has its own Close button.
+- [P3-CORE] Ready. Files: `web/src/{App.tsx,api.ts,session.ts,useRoom.ts}`, `web/src/screens/{Home,Lobby,Results,Leaderboard}.tsx`, `web/src/screens/format.ts`, `web/src/components/{ErrorToast,StatusBanner,Button}.tsx`, `web/src/components/copy.ts`, tests `web/src/{session,useRoom,api}.test.ts`, `web/src/screens/format.test.ts` (31 tests). `npm run build` and `npm test` (62 incl. game) green; oxlint clean on my files. Live Playwright check against `uv run bluff` + Vite (BLUFF_PORT=8765, port 5180, Pixel 7 contexts): inline REST errors, `?room=` prefill, 4 joins, host-only controls, timer sync, kick (seat forgotten, URL cleared, notice; double-tap gave a "no such player" error toast), reload reconnect in lobby/game/results, disconnected marker, second tab -> "Opened in another tab" + Reconnect, start, game-screen Leave returns home, Results ranking, Rematch, Leave, Leaderboard empty state, server restart -> "Reconnecting…" then 4001 -> Home.
+- [P3-CORE] Interpretations: (1) Reconnect after `replaced` remounts the room view (new hook instance via a React key), so `RoomConnection` keeps exactly the interface shape; the snapshot briefly shows "Connecting…". (2) The first socket opens on a `setTimeout(0)` so StrictMode's double effect never opens two sockets (which could self-replace with 4000). (3) After own `leave`, any close is treated as `left`; 4000/4001/4003 are classified first. (4) `kicked` and `invalid` return to Home with an inline notice ("You were removed from the room." / "That room or seat is no longer available."); the WS error toast does not survive the unmount. (5) `btn-leave-room` is used on both Lobby and Results; `ranking-row` and `member` carry `data-player-id`. (6) `status-banner` renders only for `reconnecting` and `replaced`; initial connect shows "Connecting…" in the screen body. (7) Copy uses `navigator.clipboard` in secure contexts and falls back to `execCommand('copy')` for plain-HTTP LAN URLs. (8) URL updates use `history.replaceState` (`/?room=CODE` on enter, `/` when gone). (9) REST 422 list-style details show the first `msg`; network failure shows "could not reach the server".
+- [P3-E2E] Ready. Files: `web/playwright.config.ts`, `web/e2e/support.ts`, `web/e2e/lobby.spec.ts`, `web/e2e/match.spec.ts`. Config starts `uv run bluff` and `npm run dev` on 127.0.0.1:5190 with `BLUFF_PORT=8010`; Chromium with the Pixel 7 descriptor, `workers: 1`. 5 tests: (1) lobby timer sync, kick to Home (seat and URL cleared, stays Home after reload), host leave moves host; (2) REST errors inline on Home ("nickname taken", "room not found") and the error toast "need 3 to 12 players" for a Start from a stale lobby (the host's incoming socket messages are held with `page.routeWebSocket` while a member leaves, then released); (3) 4 players join by share link and code, play a full match to Results, then Rematch returns all to the Lobby; (4) reload mid-match reconnects to the same seat, hand and pile, then plays to the end; (5) Leave mid-match with confirmation goes Home, others see "left", the match ends with the leaver ranked. Every move checks the turn toast (including the first lead), pile count on every screen, round rank badge, claim log text, selection cleared, and no error toast; the loop fails with a table dump after 20 s with no turn or 600 moves. `npx playwright test`: 5 passed, 3 runs in a row (4.4 min, 5.0 min, 4.5 min). No app bugs found. Test fixes from my own misreading: the claim-log sidebar covers the action bar on a phone, so the test opens it only to read and then closes it; the non-host timer text is "Turn timer30 s", so I match on digits rather than word boundaries.
+- [main] P3-INTEGRATE: `uv run pytest` 491 passed; in `web/`: `npm run build` ok, `npm test` 62 passed, oxlint clean, no comments, `npx playwright test` 5 passed (4.2 min, Pixel 7, full 4-player matches). Interpretations from [P3-CORE], [P3-GAME] and [P3-E2E] accepted. Noted for Phase 4: no test id for host marker or turn holder; e2e infers them. Phase 3 closed.
