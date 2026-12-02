@@ -5,14 +5,15 @@ type Props = {
   testId: string
   playerId?: string
   warn?: boolean
+  className?: string
 }
 
-export function Countdown({ seconds, testId, playerId, warn = false }: Props) {
+export function Countdown({ seconds, testId, playerId, warn = false, className = '' }: Props) {
   return (
     <span
       data-testid={testId}
       data-player-id={playerId}
-      className={`font-mono font-bold tabular-nums ${warn && isUrgent(seconds) ? 'text-red-600' : ''}`}
+      className={`index tabular-nums ${className} ${warn && isUrgent(seconds) ? 'text-red-600' : ''}`}
     >
       {countdownText(seconds)}
     </span>

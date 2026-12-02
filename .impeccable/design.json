@@ -1,0 +1,396 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-02T15:14:38+00:00",
+  "title": "Design System: Bluff",
+  "extensions": {
+    "colorMeta": {
+      "stock": {
+        "role": "neutral",
+        "displayName": "Card Stock",
+        "canonical": "oklch(98.0% 0.009 85)",
+        "tonalRamp": [
+          "#0d0b07",
+          "#272520",
+          "#44423d",
+          "#63615c",
+          "#85827d",
+          "#a7a59f",
+          "#ccc9c3",
+          "#f0eeeb"
+        ]
+      },
+      "face": {
+        "role": "neutral",
+        "displayName": "Card Face",
+        "canonical": "oklch(100.0% 0.000 90)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "oklch(20.2% 0.008 286)",
+        "tonalRamp": [
+          "#0b0b0e",
+          "#252529",
+          "#414146",
+          "#616166",
+          "#828287",
+          "#a4a4aa",
+          "#c8c8ce",
+          "#eeeef2"
+        ]
+      },
+      "mute": {
+        "role": "neutral",
+        "displayName": "Grey Ink",
+        "canonical": "oklch(45.2% 0.011 286)",
+        "tonalRamp": [
+          "#0b0a10",
+          "#24242a",
+          "#414148",
+          "#606068",
+          "#818189",
+          "#a4a4ac",
+          "#c8c8d0",
+          "#eeeef3"
+        ]
+      },
+      "faint": {
+        "role": "neutral",
+        "displayName": "Faint Ink",
+        "canonical": "oklch(63.5% 0.009 286)",
+        "tonalRamp": [
+          "#0b0b0f",
+          "#252429",
+          "#414147",
+          "#616166",
+          "#828288",
+          "#a4a4aa",
+          "#c8c8cf",
+          "#eeeef2"
+        ]
+      },
+      "pip": {
+        "role": "primary",
+        "displayName": "Pip Red",
+        "canonical": "oklch(53.8% 0.200 24)",
+        "tonalRamp": [
+          "#300000",
+          "#5a0000",
+          "#86000b",
+          "#b51025",
+          "#dc4548",
+          "#fc7571",
+          "#ffa19b",
+          "#ffdbd6"
+        ]
+      },
+      "pip-deep": {
+        "role": "primary",
+        "displayName": "Pressed Pip",
+        "canonical": "oklch(41.9% 0.154 23)",
+        "tonalRamp": [
+          "#2d0000",
+          "#540000",
+          "#7f0617",
+          "#a33638",
+          "#c3605d",
+          "#e38883",
+          "#ffb1ab",
+          "#ffe3df"
+        ]
+      },
+      "navy": {
+        "role": "secondary",
+        "displayName": "Deck-Back Navy",
+        "canonical": "oklch(34.5% 0.097 267)",
+        "tonalRamp": [
+          "#02052c",
+          "#122050",
+          "#2c3e74",
+          "#4c5f91",
+          "#6f81af",
+          "#93a4ce",
+          "#bac9ed",
+          "#e7eeff"
+        ]
+      },
+      "navy-deep": {
+        "role": "secondary",
+        "displayName": "Deep Navy",
+        "canonical": "oklch(28.0% 0.081 268)",
+        "tonalRamp": [
+          "#030628",
+          "#15214b",
+          "#314069",
+          "#516087",
+          "#7482a5",
+          "#98a5c4",
+          "#bec9e4",
+          "#e9eefc"
+        ]
+      },
+      "dim": {
+        "role": "neutral",
+        "displayName": "Set-Aside Grey",
+        "canonical": "oklch(94.0% 0.004 91)",
+        "tonalRamp": [
+          "#0c0b09",
+          "#262523",
+          "#43423f",
+          "#62615f",
+          "#83827f",
+          "#a6a5a2",
+          "#cac9c6",
+          "#efeeed"
+        ]
+      },
+      "edge": {
+        "role": "neutral",
+        "displayName": "Card Edge",
+        "canonical": "#16161a2e",
+        "tonalRamp": [
+          "#0b0b0e",
+          "#252529",
+          "#414146",
+          "#616166",
+          "#828287",
+          "#a4a4aa",
+          "#c8c8ce",
+          "#eeeef2"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Verdict",
+        "purpose": "The reveal verdict only."
+      },
+      "headline": {
+        "displayName": "Pile Count",
+        "purpose": "Pile count on the tuck label and the pile review title."
+      },
+      "numeral": {
+        "displayName": "Corner Index",
+        "purpose": "Seat counts, ranks, room code, latest claim, countdowns."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Sheet titles, status line, claim-log heading."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Nicknames, claim lines, hints."
+      },
+      "button": {
+        "displayName": "Button",
+        "purpose": "Primary, secondary and danger button labels."
+      },
+      "label": {
+        "displayName": "Index Tab",
+        "purpose": "Uppercase index tabs only."
+      }
+    },
+    "shadows": [
+      {
+        "name": "card",
+        "value": "0 0 0 1px var(--color-edge), 0 2px 4px #16161a1f",
+        "purpose": "Resting stock and face surfaces."
+      },
+      {
+        "name": "lift",
+        "value": "0 0 0 1px var(--color-edge), 0 8px 14px #16161a33",
+        "purpose": "A card picked up: lifted and revealed cards."
+      },
+      {
+        "name": "press",
+        "value": "0 0 0 1.5px var(--color-ink), 0 2px 6px #16161a2e",
+        "purpose": "Ink-edged secondary button."
+      },
+      {
+        "name": "sheet",
+        "value": "0 0 0 1px #ffffff33, 0 24px 48px #00000070",
+        "purpose": "Sheets and the reveal over the scrim."
+      },
+      {
+        "name": "panel",
+        "value": "0 0 0 1px var(--color-edge), 0 4px 14px #16161a24",
+        "purpose": "Player panel; ring becomes 2px pip on your turn."
+      },
+      {
+        "name": "stack-edges",
+        "value": "0 0 0 1px var(--color-edge), 2px -3px 0 -1px #fff, 2px -3px 0 0 #16161a40, 4px -6px 0 -1px #fff, 4px -6px 0 0 #16161a30",
+        "purpose": "Cards beneath a hand stack of three or more."
+      }
+    ],
+    "motion": [
+      {
+        "name": "flip",
+        "value": "flip 520ms cubic-bezier(0.16, 1, 0.3, 1) both",
+        "purpose": "Reveal card turn from back to face, staggered 140ms after 250ms."
+      },
+      {
+        "name": "drop",
+        "value": "drop 420ms cubic-bezier(0.16, 1, 0.3, 1) backwards",
+        "purpose": "Turn toast arriving."
+      },
+      {
+        "name": "ease-card",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Shared curve for card motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "mobile-max",
+        "value": "576px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Play, Call and confirm call: the one filled action, full width in thumb reach.",
+      "html": "<button class=\"ds-btn-primary\">Play</button>",
+      "css": ".ds-btn-primary{min-height:56px;width:100%;border:0;border-radius:10px;background:#c8202f;color:#fff;padding:0 16px;font-family:'Work Sans',sans-serif;font-size:19px;font-weight:700;letter-spacing:0.02em;box-shadow:0 6px 14px #8e152055;transition:transform .15s,background-color .15s;cursor:pointer}.ds-btn-primary:active{background:#8e1520;transform:translateY(1px)}.ds-btn-primary:focus-visible{outline:2px solid #23356b;outline-offset:2px}.ds-btn-primary:disabled{background:#8a8a90;box-shadow:none}"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Pass and confirm Leave: a stock tile with an ink edge.",
+      "html": "<button class=\"ds-btn-secondary\">Pass</button>",
+      "css": ".ds-btn-secondary{min-height:52px;width:100%;border:0;border-radius:10px;background:#fbf8f2;color:#16161a;padding:0 12px;font-family:'Work Sans',sans-serif;font-size:17px;font-weight:700;box-shadow:0 0 0 1.5px #16161a,0 2px 6px #16161a2e;transition:transform .15s;cursor:pointer}.ds-btn-secondary:active{transform:translateY(1px)}.ds-btn-secondary:focus-visible{outline:2px solid #23356b;outline-offset:2px}"
+    },
+    {
+      "name": "Danger Button",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Challenge: stock with a red ring, always confirmed by a sheet.",
+      "html": "<button class=\"ds-btn-danger\">Challenge</button>",
+      "css": ".ds-btn-danger{min-height:52px;width:100%;border:0;border-radius:10px;background:#fbf8f2;color:#c8202f;padding:0 12px;font-family:'Work Sans',sans-serif;font-size:17px;font-weight:700;box-shadow:0 0 0 2px #c8202f,0 2px 6px #c8202f2e;transition:transform .15s;cursor:pointer}.ds-btn-danger:active{transform:translateY(1px)}.ds-btn-danger:focus-visible{outline:2px solid #23356b;outline-offset:2px}"
+    },
+    {
+      "name": "Quiet Button",
+      "kind": "button",
+      "refersTo": "button-quiet",
+      "description": "Claims and Clear: ink-outlined, inverts when open.",
+      "html": "<button class=\"ds-btn-quiet\">Claims (3)</button>",
+      "css": ".ds-btn-quiet{min-height:44px;border:0;border-radius:8px;background:#fbf8f2;color:#16161a;padding:0 12px;font-family:'Work Sans',sans-serif;font-size:15px;font-weight:600;box-shadow:0 0 0 1.5px #16161a;transition:transform .15s;cursor:pointer}.ds-btn-quiet:active{transform:translateY(1px)}.ds-btn-quiet[aria-expanded=true]{background:#16161a;color:#fbf8f2}.ds-btn-quiet:focus-visible{outline:2px solid #23356b;outline-offset:2px}"
+    },
+    {
+      "name": "Seat Tile",
+      "kind": "card",
+      "refersTo": "seat-tile",
+      "description": "One opponent: default, on turn with the red index tab, and holding the challenge right in navy.",
+      "html": "<div class=\"ds-seats\"><div class=\"ds-seat ds-seat-turn\"><span class=\"ds-tab ds-tab-pip\">Turn</span><span class=\"ds-seat-name\">Sam</span><span><span class=\"ds-seat-count\">3</span> <span class=\"ds-seat-note\">cards</span></span></div><div class=\"ds-seat ds-seat-navy\"><span class=\"ds-seat-name\">Mira</span><span><span class=\"ds-seat-count\">14</span> <span class=\"ds-seat-note\">can challenge</span></span></div><div class=\"ds-seat ds-seat-dim\"><span class=\"ds-seat-name\">Dev</span><span><span class=\"ds-seat-count\">11</span> <span class=\"ds-seat-note\">offline</span></span></div></div>",
+      "css": ".ds-seats{display:grid;grid-template-columns:repeat(3,1fr);gap:16px 8px;padding-top:12px;font-family:'Work Sans',sans-serif}.ds-seat{position:relative;display:flex;flex-direction:column;gap:2px;min-height:60px;padding:8px 10px 6px;border-radius:8px;background:#fbf8f2;color:#16161a;box-shadow:0 0 0 1px #16161a2e,0 2px 4px #16161a1f}.ds-seat-turn{outline:2px solid #c8202f}.ds-seat-navy{background:#23356b;color:#fbf8f2;box-shadow:0 0 0 1px #182550,0 2px 4px #16161a33}.ds-seat-dim{background:#ecebe8;color:#55555c;box-shadow:0 0 0 1px #16161a1a}.ds-seat-name{font-size:15px;font-weight:600}.ds-seat-count{font-family:'Bricolage Grotesque','Work Sans',ui-sans-serif,sans-serif;font-weight:800;font-stretch:80%;font-variant-numeric:tabular-nums lining-nums;letter-spacing:0.01em;font-size:26px;line-height:1}.ds-seat-note{font-size:12px;color:#55555c}.ds-seat-navy .ds-seat-note{color:#fbf8f2;font-weight:600}.ds-tab{position:absolute;top:-10px;left:6px;display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:4px;font-size:12px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#fff}.ds-tab-pip{background:#c8202f}"
+    },
+    {
+      "name": "Index Tab",
+      "kind": "chip",
+      "refersTo": "tab-turn",
+      "description": "Turn and challenge-right markers with the countdown inset.",
+      "html": "<span class=\"ds-itab ds-itab-navy\">can challenge</span> <span class=\"ds-itab ds-itab-pip\">Your turn <span class=\"ds-itab-time\">23s</span></span>",
+      "css": ".ds-itab{display:inline-flex;align-items:center;gap:8px;height:30px;padding:0 10px;border-radius:6px;font-family:'Work Sans',sans-serif;font-size:13px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#fff;white-space:nowrap}.ds-itab-pip{background:#c8202f;padding-right:6px}.ds-itab-navy{background:#23356b}.ds-itab-time{font-family:'Bricolage Grotesque','Work Sans',ui-sans-serif,sans-serif;font-weight:800;font-stretch:80%;font-variant-numeric:tabular-nums lining-nums;letter-spacing:0.01em;background:#fff;color:#16161a;border-radius:4px;padding:0 6px;font-size:17px;line-height:22px;text-transform:none}"
+    },
+    {
+      "name": "Hand Stack",
+      "kind": "custom",
+      "refersTo": "hand-stack",
+      "description": "A rank stack in the hand with suit marks, count ribbon and card edges behind.",
+      "html": "<div class=\"ds-hand\"><button class=\"ds-stack ds-stack-3\"><span class=\"ds-stack-corner\"><span class=\"ds-stack-rank\">K</span><span class=\"ds-stack-suits\">&#9824;<b>&#9829;&#9830;</b></span></span><span class=\"ds-ribbon ds-ribbon-match\">&#215;3</span></button><button class=\"ds-stack\"><span class=\"ds-stack-corner\"><span class=\"ds-stack-rank\">9</span><span class=\"ds-stack-suits\">&#9827;</span></span><span class=\"ds-ribbon\">&#215;1</span></button></div>",
+      "css": ".ds-hand{display:grid;grid-template-columns:repeat(8,54px);gap:12px 5px;padding-top:8px}.ds-stack{position:relative;height:72px;border:0;border-radius:6px;background:#fff;color:#16161a;box-shadow:0 0 0 1px #16161a2e,0 2px 4px #16161a1f;transition:transform .15s;cursor:pointer;padding:0}.ds-stack:active{transform:translateY(-2px)}.ds-stack:focus-visible{outline:2px solid #23356b;outline-offset:2px}.ds-stack-3{box-shadow:0 0 0 1px #16161a2e,2px -3px 0 -1px #fff,2px -3px 0 0 #16161a40,4px -6px 0 -1px #fff,4px -6px 0 0 #16161a30}.ds-stack-corner{position:absolute;top:4px;left:6px;display:flex;flex-direction:column;line-height:1;text-align:left}.ds-stack-rank{font-family:'Bricolage Grotesque','Work Sans',ui-sans-serif,sans-serif;font-weight:800;font-stretch:80%;font-variant-numeric:tabular-nums lining-nums;letter-spacing:0.01em;font-size:19px}.ds-stack-suits{font-size:11px}.ds-stack-suits b{color:#c8202f;font-weight:400}.ds-ribbon{position:absolute;left:0;right:0;bottom:0;height:22px;border-radius:0 0 6px 6px;background:#16161a;color:#fff;font-family:'Work Sans',sans-serif;font-size:13px;font-weight:700;line-height:22px;text-align:center}.ds-ribbon-match{background:#23356b}"
+    },
+    {
+      "name": "Pile",
+      "kind": "custom",
+      "refersTo": "card-face-md",
+      "description": "Fanned navy card backs under the tuck-box label: pile count over round rank.",
+      "html": "<div class=\"ds-pile\"><span class=\"ds-back\" style=\"transform:rotate(-16deg)\"><i></i></span><span class=\"ds-back\" style=\"transform:rotate(-6deg)\"><i></i></span><span class=\"ds-back\" style=\"transform:rotate(5deg)\"><i></i></span><div class=\"ds-tuck\"><span class=\"ds-tuck-count\">17</span><span class=\"ds-tuck-rank\">KINGS</span></div></div>",
+      "css": ".ds-pile{position:relative;width:240px;height:160px;margin:0 auto}.ds-back{position:absolute;top:8px;left:calc(50% - 46px);width:92px;height:130px;box-sizing:border-box;padding:6px;border-radius:9px;background:#fbf8f2;box-shadow:0 0 0 1px #16161a2e,0 2px 4px #16161a1f;transform-origin:50% 120%}.ds-back i{display:block;height:100%;box-sizing:border-box;border:2px solid #23356b;border-radius:5px;background-color:#fbf8f2;background-image:repeating-linear-gradient(45deg,#23356b 0 1.5px,transparent 1.5px 7px),repeating-linear-gradient(-45deg,#23356b 0 1.5px,transparent 1.5px 7px)}.ds-tuck{position:absolute;top:46px;left:50%;transform:translateX(-50%);min-width:96px;display:flex;flex-direction:column;align-items:center;padding:4px 8px 6px;border:2px solid #23356b;border-radius:4px;background:#fbf8f2;box-shadow:0 0 0 3px #fbf8f2,0 4px 10px #16161a40}.ds-tuck-count{font-family:'Bricolage Grotesque','Work Sans',ui-sans-serif,sans-serif;font-weight:800;font-stretch:80%;font-variant-numeric:tabular-nums lining-nums;letter-spacing:0.01em;font-size:34px;line-height:1;color:#23356b}.ds-tuck-rank{font-family:'Bricolage Grotesque','Work Sans',ui-sans-serif,sans-serif;font-weight:800;font-stretch:80%;font-variant-numeric:tabular-nums lining-nums;letter-spacing:0.01em;width:100%;margin-top:4px;padding-top:4px;border-top:1.5px solid #23356b;text-align:center;font-size:15px;line-height:1;letter-spacing:0.12em;color:#c8202f}"
+    },
+    {
+      "name": "Card Face",
+      "kind": "custom",
+      "refersTo": "card-face-sm",
+      "description": "Small card face: corner index in the index face, centre pip, red or ink.",
+      "html": "<span class=\"ds-card ds-card-red\"><span class=\"ds-card-corner\"><span class=\"ds-card-rank\">K</span><span>&#9830;</span></span><span class=\"ds-card-pip\">&#9830;</span></span> <span class=\"ds-card\"><span class=\"ds-card-corner\"><span class=\"ds-card-rank\">7</span><span>&#9827;</span></span><span class=\"ds-card-pip\">&#9827;</span></span>",
+      "css": ".ds-card{position:relative;display:inline-block;width:54px;height:76px;border-radius:7px;background:#fff;color:#16161a;box-shadow:0 0 0 1px #16161a2e,0 8px 14px #16161a33;vertical-align:top;margin-right:6px}.ds-card-red{color:#c8202f}.ds-card-corner{position:absolute;top:4px;left:6px;display:flex;flex-direction:column;align-items:center;line-height:1;font-size:15px}.ds-card-rank{font-family:'Bricolage Grotesque','Work Sans',ui-sans-serif,sans-serif;font-weight:800;font-stretch:80%;font-variant-numeric:tabular-nums lining-nums;letter-spacing:0.01em;font-size:20px}.ds-card-pip{position:absolute;inset:0;display:grid;place-items:center;padding:12px 0 0 12px;font-size:28px;line-height:1}"
+    },
+    {
+      "name": "Sheet",
+      "kind": "card",
+      "refersTo": "sheet",
+      "description": "Bottom confirm sheet with the inset navy frame.",
+      "html": "<div class=\"ds-sheet\"><span class=\"ds-sheet-frame\"></span><div class=\"ds-sheet-title\">Are you sure?</div><button class=\"ds-sheet-cancel\">Cancel</button></div>",
+      "css": ".ds-sheet{position:relative;display:flex;flex-direction:column;gap:16px;max-width:400px;padding:20px 20px 16px;border-radius:16px;background:#fbf8f2;color:#16161a;font-family:'Work Sans',sans-serif;box-shadow:0 0 0 1px #ffffff33,0 24px 48px #00000070}.ds-sheet-frame{position:absolute;inset:8px;border:2px solid #23356b;border-radius:11px;pointer-events:none}.ds-sheet-title{position:relative;padding-top:4px;font-size:18px;font-weight:600}.ds-sheet-cancel{position:relative;min-height:44px;border:0;background:none;color:#55555c;font-family:inherit;font-size:15px;font-weight:600;cursor:pointer}.ds-sheet-cancel:focus-visible{outline:2px solid #23356b;outline-offset:2px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Card Stock",
+    "overview": "**Creative North Star: \"Card Stock\"**\n\nThe screen is printed like the deck itself: two inks, pip red and deck-back navy, plus ink black, on white card stock. The table is seen as cards, never as a felt-green casino app and never as a grey form. Every surface is a piece of stock: seat tiles, the pile's tuck-box label, the player panel, sheets. Card faces are the only pure white in the system, so a real card always reads brighter than the paper it sits on.\n\nDensity is phone-portrait and thumb-first. One column, 12px gutters, a seat grid at the top, the pile in the middle, and the player's own panel pinned to the bottom with the hand and actions in thumb reach. Type does two jobs and never swaps them: a heavy, condensed grotesque prints the numbers and ranks the way a card's corner index does, and a plain humanist sans carries every word.\n\nScope today: only the Game screen and its overlays (call sheet, confirm sheets, reveal, pile review, review banner, claim log, turn toast) carry this world. Home, Lobby, Results and Leaderboard are still the earlier plain build and will adopt this system later; until then they are not evidence for or against any rule here.",
+    "keyCharacteristics": [
+      "White card stock ground under a faint navy diamond lattice.",
+      "Two inks with fixed jobs: red for whose turn and the act of playing, navy for the challenge right and the deck back.",
+      "Corner-index numerals (Bricolage Grotesque, 800, condensed to 80% width) for every count, rank, code and timer.",
+      "Work Sans for every word.",
+      "Index tabs, not badges: small uppercase tabs clipped to the top edge of the tile they mark.",
+      "Depth from paper: hairline ink edges and short soft drop shadows, with stacked-card edges on multi-card stacks."
+    ],
+    "rules": [
+      {
+        "name": "The Two Inks Rule",
+        "body": "Red marks who acts and the act of playing; navy marks who may challenge and the deck itself. A red element never means \"challenge right\" and a navy element never means \"your turn\".",
+        "section": "colors"
+      },
+      {
+        "name": "The Whiter Than Stock Rule",
+        "body": "Pure white (face) is reserved for card faces and hand stacks. Every other surface is stock, so a card is always the brightest thing on the table.",
+        "section": "colors"
+      },
+      {
+        "name": "The Corner Index Rule",
+        "body": "Every count, rank, code, timer and verdict is set in the index face; every other word is Work Sans. A sentence is never set in the index face except the verdict and the taker line on the reveal.",
+        "section": "typography"
+      },
+      {
+        "name": "The Tabular Count Rule",
+        "body": "Numerals that change in place (counts, countdowns) use tabular lining figures so tiles never reflow as a number ticks.",
+        "section": "typography"
+      },
+      {
+        "name": "The Paper Edge Rule",
+        "body": "Every surface is outlined by a hairline of ink before it gets any shadow; shadows are short and soft. State is shown by changing the edge (ink, pip or navy ring), not by adding glow.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** set every count, rank, room code and timer in the index face (Bricolage Grotesque 800, 80% width, tabular lining numerals).",
+      "**Do** mark whose turn it is with pip and the challenge right with navy, every time, on every surface.",
+      "**Do** keep pure white (face) for cards and hand stacks; build every other surface from stock.",
+      "**Do** outline every raised surface with the ink hairline (edge) before adding a short soft shadow.",
+      "**Do** frame sheets and the reveal with the inset 2px navy border.",
+      "**Do** keep every tap target at least 44px tall; primary actions are 52 to 56px and full width.",
+      "**Do** focus with a 2px navy outline offset 2px."
+    ],
+    "donts": [
+      "**Don't** use felt green, casino gold or any third chromatic hue; the table is card stock, not a felt-green app.",
+      "**Don't** use the index face for running sentences; words are Work Sans.",
+      "**Don't** use red for anything that is not the turn, the act of playing, a red suit, a caught bluff, last cards or urgency.",
+      "**Don't** add glows, smooth colour gradients, or long diffuse shadows; depth comes from paper edges, and the only patterns are the printed navy line lattices (ground, card back, lifted tray).",
+      "**Don't** use uppercase label text outside index tabs and the turn toast."
+    ]
+  }
+}

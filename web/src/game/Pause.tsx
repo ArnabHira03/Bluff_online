@@ -1,15 +1,23 @@
 import type { Card, PauseView, Seat } from '../protocol'
+import { CardBack, CardFace } from './CardFace'
 import { Countdown } from './Countdown'
-import { cardLabel, challengeText, reviewingText, takerText, verdictText } from './logic'
+import { challengeText, reviewingText, takerText, verdictText } from './logic'
 
-function FaceUp({ card, testId }: { card: Card; testId: string }) {
+const TILTS = ['-rotate-[7deg]', 'rotate-[7deg]', '-rotate-[4deg]', 'rotate-[4deg]']
+
+function Flip({ card, testId, size, delay, tilt }: { card: Card; testId: string; size: 'md' | 'lg'; delay: number; tilt: string }) {
+  const box = size === 'lg' ? 'h-[190px] w-[136px]' : 'h-[104px] w-[74px]'
   return (
-    <span
-      data-testid={testId}
-      data-card-id={card.id}
-      className="inline-flex min-w-11 items-center justify-center rounded border-2 border-gray-800 bg-white px-2 py-2 font-bold"
-    >
-      {cardLabel(card)}
+    <span data-testid={testId} data-card-id={card.id} className={`relative block ${box} ${tilt} [perspective:700px]`}>
+      <span
+        className="animate-flip relative block size-full [transform-style:preserve-3d]"
+        style={{ animationDelay: `${delay}ms` }}
+      >
+        <span className="absolute inset-0 rounded-[12px] shadow-lift [backface-visibility:hidden]">
+          <CardFace card={card} size={size} />
+        </span>
+        <CardBack className="absolute inset-0 [backface-visibility:hidden] [transform:rotateY(180deg)]" />
+      </span>
     </span>
   )
 }
@@ -22,32 +30,43 @@ type RevealProps = {
 
 export function RevealOverlay({ pause, seats, seconds }: RevealProps) {
   const reveal = pause.reveal
+  const big = reveal.cards.length <= 2
   return (
-    <div className="pointer-events-none fixed inset-x-0 top-12 z-30 flex justify-center px-2 pt-2">
+    <div className="bluff-table fixed inset-0 z-30 flex items-start justify-center overflow-y-auto bg-ink/80 px-4 pt-[10dvh] pb-6 font-sans text-ink">
       <div
         data-testid="reveal"
         data-success={reveal.success ? 'true' : 'false'}
         role="status"
-        className="pointer-events-auto flex max-h-[60dvh] w-full max-w-md flex-col gap-2 overflow-y-auto rounded border-2 border-gray-800 bg-white p-3 shadow-lg"
+        className="relative flex w-full max-w-sm flex-col items-center gap-5 rounded-2xl bg-stock px-5 pt-7 pb-6 text-center shadow-sheet"
       >
-        <div className="flex items-center justify-between gap-2">
-          <span
-            data-testid="reveal-verdict"
-            className={`text-2xl font-bold ${reveal.success ? 'text-red-700' : 'text-green-700'}`}
-          >
-            {verdictText(reveal)}
-          </span>
-          <Countdown seconds={seconds} testId="pause-countdown" />
-        </div>
-        <div className="text-sm">{challengeText(reveal, seats)}</div>
-        <div className="flex flex-wrap gap-1">
-          {reveal.cards.map((card) => (
-            <FaceUp key={card.id} card={card} testId="reveal-card" />
+        <span className="pointer-events-none absolute inset-2.5 rounded-[10px] border-2 border-navy" aria-hidden="true" />
+        <span
+          data-testid="reveal-verdict"
+          className={`index relative text-[52px] leading-none text-balance ${reveal.success ? 'text-pip' : 'text-ink'}`}
+        >
+          {verdictText(reveal)}
+        </span>
+        <div className={`relative flex flex-wrap justify-center py-2 ${big ? 'gap-5' : 'gap-3'}`}>
+          {reveal.cards.map((card, i) => (
+            <Flip
+              key={card.id}
+              card={card}
+              testId="reveal-card"
+              size={big ? 'lg' : 'md'}
+              delay={250 + i * 140}
+              tilt={reveal.cards.length === 1 ? '' : TILTS[i % TILTS.length]}
+            />
           ))}
         </div>
-        <div data-testid="reveal-taker" className="font-semibold">
-          {takerText(reveal, seats)}
+        <div className="relative flex flex-col items-center gap-1">
+          <span data-testid="reveal-taker" className="index text-[24px] leading-tight">
+            {takerText(reveal, seats)}
+          </span>
+          <span className="text-[16px] font-semibold text-mute">{challengeText(reveal, seats)}</span>
         </div>
+        <span className="relative inline-flex h-11 min-w-16 items-center justify-center rounded-lg bg-navy px-3 text-[22px] text-white">
+          <Countdown seconds={seconds} testId="pause-countdown" />
+        </span>
       </div>
     </div>
   )
@@ -67,25 +86,29 @@ export function ReviewOverlay({ cards, seconds, skipped, onSkip }: ReviewProps) 
       role="button"
       tabIndex={0}
       aria-label="Your pile review, tap to skip"
-      className="fixed inset-0 z-50 flex flex-col gap-3 overflow-y-auto bg-white p-3"
+      className="bluff-table ground fixed inset-0 z-50 flex flex-col gap-4 overflow-y-auto p-4 font-sans text-ink"
       onClick={onSkip}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') onSkip()
       }}
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xl font-bold">Your pile review</span>
-        <Countdown seconds={seconds} testId="pause-countdown" />
+      <div className="flex items-center justify-between gap-2 pt-2">
+        <span className="index text-[30px] leading-none">Your pile review</span>
+        <span className="inline-flex h-11 min-w-16 items-center justify-center rounded-lg bg-navy px-3 text-[22px] text-white">
+          <Countdown seconds={seconds} testId="pause-countdown" />
+        </span>
       </div>
-      <div className="text-sm text-gray-600">
+      <div className="text-[15px] text-mute">
         {cards.length} {cards.length === 1 ? 'card' : 'cards'} in the order played
       </div>
-      <div className="flex flex-wrap gap-1">
+      <div className="flex flex-wrap gap-2">
         {cards.map((card) => (
-          <FaceUp key={card.id} card={card} testId="review-card" />
+          <span key={card.id} data-testid="review-card" data-card-id={card.id} className="rounded-[7px] shadow-card">
+            <CardFace card={card} />
+          </span>
         ))}
       </div>
-      <div className="mt-auto pt-2 text-center text-sm text-gray-600">{skipped ? 'Skipping…' : 'Tap anywhere to skip'}</div>
+      <div className="mt-auto pt-2 text-center text-[15px] font-medium text-mute">{skipped ? 'Skipping…' : 'Tap anywhere to skip'}</div>
     </div>
   )
 }
@@ -97,8 +120,13 @@ type BannerProps = {
 
 export function ReviewBanner({ reviewer, seconds }: BannerProps) {
   return (
-    <div data-testid="review-banner" role="status" className="border-b border-gray-300 bg-yellow-100 px-2 py-2 text-sm">
-      {reviewingText(reviewer)} · <Countdown seconds={seconds} testId="pause-countdown" />
+    <div
+      data-testid="review-banner"
+      role="status"
+      className="mx-3 mt-1 flex min-h-10 items-center justify-between gap-2 rounded-lg bg-navy px-3 text-[14px] font-medium text-stock"
+    >
+      <span>{reviewingText(reviewer)}</span>
+      <Countdown seconds={seconds} testId="pause-countdown" className="text-[17px]" />
     </div>
   )
 }
