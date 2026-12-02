@@ -5,10 +5,13 @@ from dataclasses import dataclass, field
 
 import anyio
 
-from bluff.engine import ActionError, Rank
+from bluff.engine import ActionError, Card, Match, Rank, Suit
+from bluff.server.app import deliver
 
 TIMEOUT = 5.0
 QUIET = 0.25
+REVEAL_SECONDS = 3.0
+REVIEW_SECONDS = 10.0
 CODE_ALPHABET = set("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
 RANK_ORDER = [rank.value for rank in Rank]
 
@@ -104,6 +107,24 @@ def until_snapshot(ws, timeout=TIMEOUT):
         events.append(message)
 
 
+def until_view(ws, predicate, limit=4, timeout=TIMEOUT):
+    events = []
+    views = []
+    for _ in range(limit):
+        more, view = until_snapshot(ws, timeout)
+        events.extend(more)
+        views.append(view)
+        if predicate(view):
+            return events, view
+    raise AssertionError(f"no matching snapshot within {limit}: {views!r}")
+
+
+def pause_of(view):
+    if view["match"] is None:
+        return None
+    return view["match"]["pause"]
+
+
 def expect_error(ws, seq, message_text=None, timeout=TIMEOUT):
     message = recv(ws, timeout)
     assert message["type"] == "error", message
@@ -196,11 +217,42 @@ class Player:
 
 
 class Harness:
-    def __init__(self, client, manager, clock):
+    def __init__(self, client, manager, clock, reveal_seconds=REVEAL_SECONDS, review_seconds=REVIEW_SECONDS):
         self.client = client
         self.manager = manager
         self.clock = clock
+        self.reveal_seconds = reveal_seconds
+        self.review_seconds = review_seconds
         self.sessions = []
+
+    def tick(self):
+        deliver(self.manager.tick())
+
+    def advance(self, seconds):
+        self.clock.advance(seconds)
+        self.tick()
+
+    def settle(self, players, result, skip=False):
+        batches = []
+        views = [view for _, view in result.values()]
+        pause = pause_of(views[0]) if views else None
+        if pause is not None and pause["kind"] == "reveal":
+            self.advance(self.reveal_seconds)
+            result = self.collect(players)
+            batches.append(result)
+            views = [view for _, view in result.values()]
+            pause = pause_of(views[0]) if views else None
+        if pause is not None and pause["kind"] == "review":
+            if skip:
+                self.by_id(players, pause["reviewer"]).send({"type": "skip_review"})
+            else:
+                self.advance(self.review_seconds)
+            result = self.collect(players)
+            batches.append(result)
+            views = [view for _, view in result.values()]
+            pause = pause_of(views[0]) if views else None
+        assert pause is None, pause
+        return batches
 
     def create(self, nickname="Host"):
         response = self.client.post("/api/rooms", json={"nickname": nickname})
@@ -280,6 +332,31 @@ class Harness:
     def by_id(self, players, player_id):
         return next(player for player in players if player.player_id == player_id)
 
+    def set_timer(self, players, seconds):
+        players[0].send({"type": "settings", "turn_timer": seconds})
+        self.collect(players)
+
+    def rig(self, players, hands_in_turn_order):
+        room = self.room(players[0])
+        old = room.match
+        lead = old.turn
+        start = old.seats.index(lead)
+        order = old.seats[start:] + old.seats[:start]
+        next_id = 0
+        hands = {}
+        for player_id, spec in zip(order, hands_in_turn_order):
+            hand = []
+            for rank in spec:
+                if rank is None:
+                    hand.append(Card(next_id, None, None))
+                else:
+                    hand.append(Card(next_id, Rank(rank), list(Suit)[next_id % 4]))
+                next_id += 1
+            hands[player_id] = hand
+        match, _ = Match.from_hands(list(old.seats), hands, lead)
+        room.match = match
+        return match, [self.by_id(players, player_id) for player_id in order]
+
 
 def honest_call(match, player_id, max_cards=4):
     hand = match.hands[player_id]
@@ -347,5 +424,8 @@ def run_match(harness, players, seed=7, chaos_steps=0, stop=None, observe=None, 
         result = harness.collect(players)
         if observe is not None:
             observe(payload, actor, result, match)
+        for batch in harness.settle(players, result, skip=rng.random() < 0.5):
+            if observe is not None:
+                observe(None, None, batch, match)
         steps += 1
     return match

@@ -4,6 +4,7 @@ import itertools
 import json
 import random
 import secrets
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -11,6 +12,7 @@ from typing import Any, Literal
 
 from bluff.engine import (
     ActionError,
+    Card,
     Challenged,
     Event,
     Match,
@@ -102,9 +104,34 @@ def card_ids_field(data: Message) -> list[int]:
     return list(card_ids)
 
 
+@dataclass
+class Pause:
+    kind: Literal["reveal", "review"]
+    deadline: float
+    reveal: Message
+    taker: str | None
+    cards: list[Card]
+
+    @property
+    def reviewer(self) -> str | None:
+        return self.taker if self.kind == "review" else None
+
+
 class Room:
-    def __init__(self, code: str, now: float) -> None:
+    def __init__(
+        self,
+        code: str,
+        now: float,
+        clock: Callable[[], float] = time.monotonic,
+        reveal_seconds: float = 3.0,
+        review_seconds: float = 10.0,
+    ) -> None:
         self.code = code
+        self.clock = clock
+        self.reveal_seconds = reveal_seconds
+        self.review_seconds = review_seconds
+        self.pause: Pause | None = None
+        self.turn_deadline: float | None = None
         self.phase: Literal["lobby", "playing", "results"] = "lobby"
         self.host: str | None = None
         self.match: Match | None = None
@@ -137,12 +164,12 @@ class Room:
     def joinable(self) -> bool:
         return self.phase == "lobby" and len(self.members) < MAX_MEMBERS
 
-    def snapshot(self, player_id: str) -> Message:
-        return build_snapshot(self, player_id)
+    def snapshot(self, player_id: str, now: float | None = None) -> Message:
+        return build_snapshot(self, player_id, self.clock() if now is None else now)
 
-    def push_snapshots(self, outbox: Outbox) -> None:
+    def push_snapshots(self, outbox: Outbox, now: float) -> None:
         for member in self.connected_members():
-            outbox.send(member, {"type": "snapshot", "snapshot": self.snapshot(member.player_id)})
+            outbox.send(member, {"type": "snapshot", "snapshot": self.snapshot(member.player_id, now)})
 
     def longest_connected(self, excluding: Member | None = None) -> Member | None:
         candidates = [member for member in self.connected_members() if member is not excluding]
@@ -150,7 +177,7 @@ class Room:
             return None
         return min(candidates, key=lambda member: member.connected_at)
 
-    def attach(self, member: Member, connection: Connection, tick: int) -> Outbox:
+    def attach(self, member: Member, connection: Connection, tick: int, now: float) -> Outbox:
         outbox = Outbox()
         if member.connection is not None:
             outbox.closes.append((member.connection, 4000))
@@ -159,7 +186,7 @@ class Room:
         connection.last_seq = None
         member.connection = connection
         member.connected_at = tick
-        self.push_snapshots(outbox)
+        self.push_snapshots(outbox, now)
         return outbox
 
     def detach(self, member: Member, now: float) -> Outbox:
@@ -171,7 +198,8 @@ class Room:
                 self.host = successor.player_id
         if not self.connected_members():
             self.idle_since = now
-        self.push_snapshots(outbox)
+        self.check_reviewer(outbox, now)
+        self.push_snapshots(outbox, now)
         return outbox
 
     def remove(self, member: Member, now: float) -> None:
@@ -186,11 +214,38 @@ class Room:
         if was_connected and not self.connected_members():
             self.idle_since = now
 
-    def apply_events(self, events: list[Event], outbox: Outbox) -> None:
+    def timer_running(self) -> bool:
+        return (
+            self.phase == "playing"
+            and self.match is not None
+            and not self.match.is_over
+            and self.pause is None
+            and self.match.turn is not None
+            and self.settings.get("turn_timer") is not None
+        )
+
+    def start_turn_timer(self, base: float) -> None:
+        self.turn_deadline = base + self.settings["turn_timer"] if self.timer_running() else None
+
+    def settle_timer(self, base: float) -> None:
+        if not self.timer_running():
+            self.turn_deadline = None
+        elif self.turn_deadline is None:
+            self.start_turn_timer(base)
+
+    def send_toast(self, player: str | None, outbox: Outbox) -> None:
+        receiver = None if player is None else self.member(player)
+        if receiver is not None:
+            outbox.send(receiver, {"type": "turn_toast"})
+
+    def apply_events(self, events: list[Event], outbox: Outbox, now: float, timed_out: bool = False) -> None:
         taker = next((event.player for event in events if isinstance(event, PileTaken)), None)
+        taken = next((list(event.cards) for event in events if isinstance(event, PileTaken)), [])
+        challenged = False
         for event in events:
             if isinstance(event, RoundStarted):
-                self.claim_log = []
+                if self.pause is None:
+                    self.claim_log = []
             elif isinstance(event, Played):
                 self.claim_log.append(
                     {
@@ -198,7 +253,7 @@ class Room:
                         "kind": "play",
                         "count": len(event.card_ids),
                         "call": event.is_call,
-                        "timed_out": False,
+                        "timed_out": timed_out,
                     }
                 )
             elif isinstance(event, Passed):
@@ -206,26 +261,96 @@ class Room:
                     {"player": event.player, "kind": "pass", "count": None, "call": False, "timed_out": event.timed_out}
                 )
             elif isinstance(event, Challenged):
+                challenged = True
                 reveal = {
-                    "type": "reveal",
                     "challenger": event.challenger,
                     "placer": event.placer,
                     "cards": [card_json(card) for card in event.cards],
                     "success": event.success,
                     "pile_taker": taker,
                 }
+                self.pause = Pause("reveal", now + self.reveal_seconds, reveal, taker, taken)
+                self.turn_deadline = None
                 for member in self.connected_members():
-                    outbox.send(member, dict(reveal))
-            elif isinstance(event, PileTaken):
-                receiver = self.member(event.player)
-                if receiver is not None:
-                    outbox.send(receiver, {"type": "pile_review", "cards": [card_json(card) for card in event.cards]})
+                    outbox.send(member, {"type": "reveal", **reveal, "cards": [dict(card) for card in reveal["cards"]]})
             elif isinstance(event, TurnStarted):
-                receiver = self.member(event.player)
-                if receiver is not None:
-                    outbox.send(receiver, {"type": "turn_toast"})
+                if self.pause is None:
+                    self.send_toast(event.player, outbox)
+                    self.turn_deadline = None
+                    self.start_turn_timer(now)
             elif isinstance(event, MatchEnded):
+                if not challenged:
+                    self.phase = "results"
+                    self.pause = None
+        self.settle_timer(now)
+
+    def review_possible(self) -> bool:
+        pause = self.pause
+        if pause is None or pause.taker is None or self.match is None or self.match.is_over:
+            return False
+        taker = self.member(pause.taker)
+        return taker is not None and taker.connected
+
+    def end_pause(self, outbox: Outbox, base: float) -> None:
+        self.pause = None
+        self.turn_deadline = None
+        match = self.match
+        if match is None or match.is_over:
+            if self.phase == "playing":
                 self.phase = "results"
+            return
+        self.claim_log = []
+        self.send_toast(match.turn, outbox)
+        self.start_turn_timer(base)
+
+    def advance_pause(self, outbox: Outbox, base: float) -> None:
+        pause = self.pause
+        if pause is None:
+            return
+        if pause.kind == "reveal" and self.review_possible():
+            pause.kind = "review"
+            pause.deadline = base + self.review_seconds
+            assert pause.taker is not None
+            receiver = self.member(pause.taker)
+            if receiver is not None:
+                outbox.send(receiver, {"type": "pile_review", "cards": [card_json(card) for card in pause.cards]})
+        else:
+            self.end_pause(outbox, base)
+
+    def check_reviewer(self, outbox: Outbox, now: float) -> None:
+        pause = self.pause
+        if pause is None or pause.kind != "review" or pause.taker is None:
+            return
+        reviewer = self.member(pause.taker)
+        if reviewer is None or not reviewer.connected:
+            self.end_pause(outbox, now)
+
+    def expire_turn(self, outbox: Outbox, base: float) -> None:
+        self.turn_deadline = None
+        match = self.match
+        if match is None or match.turn is None:
+            return
+        try:
+            events = match.timeout(match.turn)
+        except ActionError:
+            return
+        self.apply_events(events, outbox, base, timed_out=True)
+
+    def run_due(self, outbox: Outbox, now: float) -> None:
+        while True:
+            pause = self.pause
+            if pause is not None:
+                if pause.deadline > now:
+                    return
+                self.advance_pause(outbox, pause.deadline)
+            elif self.turn_deadline is not None and self.timer_running():
+                if self.turn_deadline > now:
+                    return
+                self.expire_turn(outbox, self.turn_deadline)
+            else:
+                self.turn_deadline = None
+                return
+            self.push_snapshots(outbox, now)
 
     def require_host(self, member: Member) -> None:
         if self.host != member.player_id:
@@ -235,6 +360,10 @@ class Room:
         if self.phase != "playing" or self.match is None:
             raise Rejected("not playing")
         return self.match
+
+    def require_unpaused(self) -> None:
+        if self.pause is not None:
+            raise Rejected("wait for the next round")
 
     def dispatch(self, member: Member, kind: str, data: Message, rng: random.Random, now: float) -> Outbox:
         if kind not in ACTIONS:
@@ -258,14 +387,16 @@ class Room:
             if target.connected:
                 raise Rejected("player is connected")
             match = self.require_playing()
-            events = match.leave(target_id)
+            if not match.is_over:
+                events = match.leave(target_id)
         outbox = Outbox()
         if target.connection is not None:
             outbox.sends.append((target.connection, {"type": "kicked"}))
             outbox.closes.append((target.connection, 4003))
         self.remove(target, now)
-        self.apply_events(events, outbox)
-        self.push_snapshots(outbox)
+        self.apply_events(events, outbox, now)
+        self.check_reviewer(outbox, now)
+        self.push_snapshots(outbox, now)
         return outbox
 
     def _do_settings(self, member: Member, data: Message, rng: random.Random, now: float) -> Outbox:
@@ -279,7 +410,7 @@ class Room:
             raise Rejected("not in lobby")
         self.settings["turn_timer"] = turn_timer
         outbox = Outbox()
-        self.push_snapshots(outbox)
+        self.push_snapshots(outbox, now)
         return outbox
 
     def _do_start(self, member: Member, data: Message, rng: random.Random, now: float) -> Outbox:
@@ -293,10 +424,12 @@ class Room:
         self.match = match
         self.seat_names = {seat.player_id: seat.nickname for seat in self.members}
         self.claim_log = []
+        self.pause = None
+        self.turn_deadline = None
         self.phase = "playing"
         outbox = Outbox()
-        self.apply_events(events, outbox)
-        self.push_snapshots(outbox)
+        self.apply_events(events, outbox, now)
+        self.push_snapshots(outbox, now)
         return outbox
 
     def _do_rematch(self, member: Member, data: Message, rng: random.Random, now: float) -> Outbox:
@@ -307,16 +440,19 @@ class Room:
         self.match = None
         self.seat_names = {}
         self.claim_log = []
+        self.pause = None
+        self.turn_deadline = None
         outbox = Outbox()
-        self.push_snapshots(outbox)
+        self.push_snapshots(outbox, now)
         return outbox
 
-    def _engine_action(self, events_factory: Callable[[Match], list[Event]]) -> Outbox:
+    def _engine_action(self, events_factory: Callable[[Match], list[Event]], now: float) -> Outbox:
         match = self.require_playing()
+        self.require_unpaused()
         events = events_factory(match)
         outbox = Outbox()
-        self.apply_events(events, outbox)
-        self.push_snapshots(outbox)
+        self.apply_events(events, outbox, now)
+        self.push_snapshots(outbox, now)
         return outbox
 
     def _do_call_play(self, member: Member, data: Message, rng: random.Random, now: float) -> Outbox:
@@ -329,20 +465,26 @@ class Room:
             rank = Rank(rank_text)
         except ValueError:
             raise Rejected("invalid rank") from None
-        return self._engine_action(lambda match: match.call_play(member.player_id, card_ids, rank))
+        return self._engine_action(lambda match: match.call_play(member.player_id, card_ids, rank), now)
 
     def _do_play(self, member: Member, data: Message, rng: random.Random, now: float) -> Outbox:
         card_ids = card_ids_field(data)
-        return self._engine_action(lambda match: match.play(member.player_id, card_ids))
+        return self._engine_action(lambda match: match.play(member.player_id, card_ids), now)
 
     def _do_pass(self, member: Member, data: Message, rng: random.Random, now: float) -> Outbox:
-        return self._engine_action(lambda match: match.pass_(member.player_id))
+        return self._engine_action(lambda match: match.pass_(member.player_id), now)
 
     def _do_challenge(self, member: Member, data: Message, rng: random.Random, now: float) -> Outbox:
-        return self._engine_action(lambda match: match.challenge(member.player_id))
+        return self._engine_action(lambda match: match.challenge(member.player_id), now)
 
     def _do_skip_review(self, member: Member, data: Message, rng: random.Random, now: float) -> Outbox:
-        raise Rejected("nothing to review")
+        pause = self.pause
+        if self.phase != "playing" or pause is None or pause.reviewer != member.player_id:
+            raise Rejected("nothing to review")
+        outbox = Outbox()
+        self.end_pause(outbox, now)
+        self.push_snapshots(outbox, now)
+        return outbox
 
     def _do_leave(self, member: Member, data: Message, rng: random.Random, now: float) -> Outbox:
         events: list[Event] = []
@@ -351,6 +493,7 @@ class Room:
             self.phase == "playing"
             and match is not None
             and member.player_id in match.seats
+            and not match.is_over
             and member.player_id not in match.finished
             and member.player_id not in match.leavers
         ):
@@ -358,8 +501,9 @@ class Room:
         connection = member.connection
         outbox = Outbox()
         self.remove(member, now)
-        self.apply_events(events, outbox)
-        self.push_snapshots(outbox)
+        self.apply_events(events, outbox, now)
+        self.check_reviewer(outbox, now)
+        self.push_snapshots(outbox, now)
         if connection is not None:
             outbox.closes.append((connection, 1000))
         return outbox
@@ -375,11 +519,20 @@ def error_message(seq: int | None, message: str) -> Message:
 
 
 class RoomManager:
-    def __init__(self, clock: Callable[[], float] = time.monotonic, rng: random.Random | None = None) -> None:
+    def __init__(
+        self,
+        clock: Callable[[], float] = time.monotonic,
+        rng: random.Random | None = None,
+        reveal_seconds: float = 3.0,
+        review_seconds: float = 10.0,
+    ) -> None:
         self.clock = clock
         self.rng = rng if rng is not None else random.Random()
+        self.reveal_seconds = reveal_seconds
+        self.review_seconds = review_seconds
         self.rooms: dict[str, Room] = {}
         self._ticks = itertools.count(1)
+        self._lock = threading.Lock()
 
     def get_room(self, code: str) -> Room | None:
         return self.rooms.get(code.upper())
@@ -401,41 +554,45 @@ class RoomManager:
         return member
 
     def create_room(self, nickname: Any) -> tuple[Room, Member]:
-        clean = clean_nickname(nickname)
-        room = Room(self._new_code(), self.clock())
-        self.rooms[room.code] = room
-        member = self._add_member(room, clean)
-        room.host = member.player_id
-        return room, member
+        with self._lock:
+            clean = clean_nickname(nickname)
+            room = Room(self._new_code(), self.clock(), self.clock, self.reveal_seconds, self.review_seconds)
+            self.rooms[room.code] = room
+            member = self._add_member(room, clean)
+            room.host = member.player_id
+            return room, member
 
     def join_room(self, code: str, nickname: Any) -> tuple[Room, Member]:
-        room = self.get_room(code)
-        if room is None:
-            raise RoomError(404, "room not found")
-        if room.phase != "lobby":
-            raise RoomError(409, "match started")
-        if len(room.members) >= MAX_MEMBERS:
-            raise RoomError(409, "room full")
-        clean = clean_nickname(nickname)
-        if room.nickname_taken(clean):
-            raise RoomError(409, "nickname taken")
-        member = self._add_member(room, clean)
-        return room, member
+        with self._lock:
+            room = self.get_room(code)
+            if room is None:
+                raise RoomError(404, "room not found")
+            if room.phase != "lobby":
+                raise RoomError(409, "match started")
+            if len(room.members) >= MAX_MEMBERS:
+                raise RoomError(409, "room full")
+            clean = clean_nickname(nickname)
+            if room.nickname_taken(clean):
+                raise RoomError(409, "nickname taken")
+            member = self._add_member(room, clean)
+            return room, member
 
     def room_info(self, code: str) -> Message:
-        room = self.get_room(code)
-        if room is None:
-            return {"code": code.upper(), "exists": False, "joinable": False, "player_count": 0}
-        return {"code": room.code, "exists": True, "joinable": room.joinable(), "player_count": len(room.members)}
+        with self._lock:
+            room = self.get_room(code)
+            if room is None:
+                return {"code": code.upper(), "exists": False, "joinable": False, "player_count": 0}
+            return {"code": room.code, "exists": True, "joinable": room.joinable(), "player_count": len(room.members)}
 
     def connect(self, code: str, token: str | None, connection: Connection) -> Outbox | None:
-        room = self.get_room(code)
-        if room is None or not isinstance(token, str) or not token:
-            return None
-        member = room.member_by_token(token)
-        if member is None:
-            return None
-        return room.attach(member, connection, next(self._ticks))
+        with self._lock:
+            room = self.get_room(code)
+            if room is None or not isinstance(token, str) or not token:
+                return None
+            member = room.member_by_token(token)
+            if member is None:
+                return None
+            return room.attach(member, connection, next(self._ticks), self.clock())
 
     def _locate(self, connection: Connection) -> tuple[Room, Member] | None:
         if connection.code is None or connection.player_id is None:
@@ -449,13 +606,18 @@ class RoomManager:
         return room, member
 
     def disconnect(self, connection: Connection) -> Outbox:
-        located = self._locate(connection)
-        if located is None:
-            return Outbox()
-        room, member = located
-        return room.detach(member, self.clock())
+        with self._lock:
+            located = self._locate(connection)
+            if located is None:
+                return Outbox()
+            room, member = located
+            return room.detach(member, self.clock())
 
     def handle(self, connection: Connection, raw: str | bytes | None) -> Outbox:
+        with self._lock:
+            return self._handle(connection, raw)
+
+    def _handle(self, connection: Connection, raw: str | bytes | None) -> Outbox:
         located = self._locate(connection)
         if located is None:
             return Outbox()
@@ -486,12 +648,21 @@ class RoomManager:
         return outbox
 
     def sweep(self) -> list[str]:
-        now = self.clock()
-        deleted = [
-            code
-            for code, room in self.rooms.items()
-            if not room.connected_members() and now - room.idle_since >= IDLE_SECONDS
-        ]
-        for code in deleted:
-            del self.rooms[code]
-        return deleted
+        with self._lock:
+            now = self.clock()
+            deleted = [
+                code
+                for code, room in self.rooms.items()
+                if not room.connected_members() and now - room.idle_since >= IDLE_SECONDS
+            ]
+            for code in deleted:
+                del self.rooms[code]
+            return deleted
+
+    def tick(self) -> Outbox:
+        with self._lock:
+            now = self.clock()
+            outbox = Outbox()
+            for room in list(self.rooms.values()):
+                room.run_due(outbox, now)
+            return outbox
