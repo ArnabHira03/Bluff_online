@@ -617,22 +617,24 @@ export async function expectResults(players: Player[], seats: Player[]): Promise
 }
 
 export async function chooseTimer(page: Page, seconds: number): Promise<void> {
-  const select = tid(page, 'select-timer')
-  await expect(select).toBeEnabled()
-  const options = await select.locator('option').evaluateAll((els) => els.map((el) => ({ value: (el as HTMLOptionElement).value, label: el.textContent ?? '' })))
-  const match = options.find((option) => new RegExp(`\\b${seconds}\\b`).test(option.value) || new RegExp(`\\b${seconds}\\b`).test(option.label))
-  expect(match, `timer option for ${seconds} in ${JSON.stringify(options)}`).toBeTruthy()
-  await select.selectOption((match as { value: string }).value)
+  const group = tid(page, 'select-timer')
+  await expect(group).toBeVisible()
+  const option = group.locator(`[data-testid="timer-option"][data-value="${seconds}"]`)
+  await expect(option, `timer option for ${seconds}`).toBeEnabled()
+  await option.click()
+  await expect(group).toHaveAttribute('data-value', String(seconds))
+  await expect(option).toHaveAttribute('aria-checked', 'true')
 }
 
 export async function expectHostControls(page: Page, isHost: boolean, who: string): Promise<void> {
   const select = tid(page, 'select-timer')
   if (isHost) {
-    await expect(select, `${who} has the timer select as host`).toBeEnabled()
+    await expect(select, `${who} has the timer chips as host`).toBeVisible()
+    await expect(select.locator('[data-testid="timer-option"]').first(), `${who} has usable timer chips as host`).toBeEnabled()
     await expect(tid(page, 'btn-kick').first(), `${who} has kick buttons as host`).toBeEnabled()
   } else {
     await expect
-      .poll(async () => (await select.count()) === 0 || (await select.isDisabled()), { message: `${who} has no usable timer select as non-host` })
+      .poll(async () => (await select.count()) === 0, { message: `${who} has no timer chips as non-host` })
       .toBe(true)
     await expect
       .poll(
@@ -752,7 +754,7 @@ export async function startWithTimer(host: Player, players: Player[], seconds: n
   await chooseTimer(host.page, seconds)
   for (const player of players) {
     const select = tid(player.page, 'select-timer')
-    if ((await select.count()) > 0) await expect(select, `${player.name} sees the ${seconds} s timer`).toHaveValue(new RegExp(String(seconds)))
+    if ((await select.count()) > 0) await expect(select, `${player.name} sees the ${seconds} s timer`).toHaveAttribute('data-value', String(seconds))
     else await expect(tid(player.page, 'screen-lobby'), `${player.name} sees the ${seconds} s timer`).toContainText(new RegExp(`(^|\\D)${seconds}(\\D|$)`))
   }
   await startMatch(host, players)

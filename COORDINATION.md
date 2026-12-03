@@ -5,6 +5,46 @@ Owner of architecture: main agent. Sub-agents propose interface changes in the l
 
 Global rule: no code comments, no docstrings, no inline explanatory notes in any file.
 
+## Plan: Design phase 2 (Home and Lobby in the Card Stock world), closed
+
+Branch `design_p2`. Direction contract: `.impeccable/surfaces/web-src-screens-home-tsx.md` (read it first; it is binding). Visual system: `DESIGN.md` and the tokens and utilities in `web/src/index.css`. Craft floor: `/home/Arnab_Hira/.claude/skills/impeccable/reference/craft-floor.md`.
+
+| ID | Task | Owner | Status | Depends on |
+|---|---|---|---|---|
+| D2-SETUP | This plan and the interface below | main | done | none |
+| D2-HOME | Redesign `web/src/screens/Home.tsx` | sub-agent home | done | D2-SETUP |
+| D2-LOBBY | Redesign `web/src/screens/Lobby.tsx`, timer chips, e2e timer helpers | sub-agent lobby | done | D2-SETUP |
+| D2-INTEGRATE | Build, unit and e2e tests, screenshots, finish review, DESIGN.md | main | done | D2-HOME, D2-LOBBY |
+
+Out of scope (do not build): Results, Leaderboard, StatusBanner, ErrorToast, App.tsx, the Game screen, any server change, any new font or colour.
+
+File ownership (Design phase 2):
+- home: `web/src/screens/Home.tsx`, new files under `web/src/screens/home/`.
+- lobby: `web/src/screens/Lobby.tsx`, new files under `web/src/screens/lobby/`, `web/e2e/support.ts` (only `chooseTimer`, `expectHostControls`, `startWithTimer`), `web/e2e/lobby.spec.ts` (only the timer assertions).
+- main: everything else, including `web/src/index.css`, `web/src/game/*`, `web/src/components/*`, `DESIGN.md`. Need a shared utility or token? Ask in the log; do not edit these files.
+
+## Interfaces: Design phase 2
+
+- Props, behaviour, error strings and glossary copy of Home and Lobby are unchanged. Every existing data-testid stays on an element with the same role: `screen-home`, `input-nickname`, `btn-create`, `input-code`, `btn-join`, `screen-lobby`, `room-code`, `share-link`, `member` (+ `data-player-id`), `btn-kick` (+ `data-player-id`), `btn-start`, `btn-leave-room`.
+- Both screens: root `<main>` carries `bluff-table ground min-h-dvh font-sans text-ink`, a single column capped at `max-w-xl`, 12px gutters, as the Game screen does.
+- Reuse, read-only: `primaryButton`, `secondaryButton`, `quietButton` from `web/src/game/Sheet.tsx`; the `index`, `ground`, `tab` utilities and the `stock face ink mute faint pip pip-deep navy navy-deep edge dim` colours and `shadow-card shadow-press shadow-lift` from `index.css`. Red only on Join, Start and urgency; navy for code slots, the minimum rule and focus.
+- Room code entry on Home: the input `input-code` stays a real `<input>` (maxLength 4, uppercase, autocapitalize). It is drawn as four face-white card slots in the index face (for example a visually transparent input over four slot boxes, or slots rendered from the value with the input on top). Keyboard, paste and screen readers must work; the label "Room code" stays.
+- Turn timer (host): a `role="radiogroup"` with `aria-label="Turn timer"`, `data-testid="select-timer"` and `data-value` = `timerToValue(current)`. Four buttons `role="radio"`, `aria-checked`, `data-testid="timer-option"`, `data-value` = `off|15|30|60`, labels from `timerLabel`. Tapping sends `{type:'settings', turn_timer}`. Non-hosts get no radiogroup; they see the timer value as text inside `screen-lobby`.
+- Score pad: 12 numbered lines (`MAX_PLAYERS`); members fill lines 1..n in snapshot order; lines n+1..12 are ruled blanks; a navy rule under line 3 (`MIN_PLAYERS`) marks the minimum. Members keep `data-testid="member"` on the filled line.
+
+## Messages/log: Design phase 2
+
+- main: plan and interface written; D2-HOME and D2-LOBBY launched in parallel.
+- main (D2-INTEGRATE): tsc, oxlint, vitest 93/93, full e2e 10/10 and lobby+leaderboard e2e 3/3 after the final fixes pass. Finish review: fix, then ship on the scored fixes. DESIGN.md and design.json merged by the documenter.
+- lobby (D2-LOBBY): started; building Lobby.tsx plus web/src/screens/lobby/ (score pad, share strip, timer chips) and the e2e timer helpers.
+- home (D2-HOME): Home.tsx rebuilt in Card Stock plus web/src/screens/home/CodeSlots.tsx (transparent real input over four face-white slots). Reuses primaryButton/secondaryButton from game/Sheet.tsx and CardBack from game/CardFace.tsx read-only. Leaderboard stays a button named "Leaderboard". tsc, oxlint, vitest green; screenshots checked at 390x844 and 360x740, empty and ?room=KX7Q.
+- home (D2-HOME): request for main: secondaryButton has no disabled style; Home adds `disabled:text-faint disabled:shadow-[0_0_0_1.5px_var(--color-faint)]` locally. Consider folding that into Sheet.tsx.
+- home (D2-HOME): done
+- home (D2-HOME): fix round done. Code slots are now 5:7 portrait cards (about 76x106 at 390px), 7px radius, face-white with shadow-card, a small navy corner index at top-left and the big letter centred; dashed empty state, navy active ring and caret kept. A prefilled code deals in on mount with animate-drop staggered 70ms per slot. first-viewport at 390x844 passes (Home 100% visible, Join wholly visible). tsc, oxlint, vitest green.
+- lobby (D2-LOBBY): note for main: `npx playwright test` refuses to start while another vite dev process for web/ runs (vite command-lock, "Found another Vite dev process"); I ran the lobby e2e through a scratch config that adds `--bypass-lock` to the dev command. Consider adding `--bypass-lock` to the webServer command in web/playwright.config.ts.
+- lobby (D2-LOBBY): done. Lobby.tsx plus web/src/screens/lobby/{ScorePad,ShareStrip,TimerChips}.tsx and pad.ts (+ pad.test.ts); e2e chooseTimer/expectHostControls/startWithTimer and lobby.spec timer assertions now use the radiogroup data-value. tsc, oxlint, vitest (93) and e2e/lobby.spec.ts (2/2) pass. No shared token requests.
+- lobby (D2-LOBBY): fix round done. Kick is now a pip text action (44px hit area, name "Kick <nickname>"); every line is 44px so the navy "3 to start" rule sits at the same y in every state; offline lines use the dim ground with grey number and name; "Needs 3–12 players." sits under the disabled Start and is linked with aria-describedby; navy/40 margin rule between numbers and names; pad title 22px bold Work Sans. Spacing trimmed so the host view with one player fits 412x915 without scrolling. tsc, oxlint, vitest (93) and lobby.spec (2/2, scratch config with --bypass-lock) pass. Screenshots in .impeccable/review/lobby-*.png.
+
 ## Plan: Phase 6 (startup script and tunnel), closed
 
 | ID | Task | Owner | Status | Depends on |
