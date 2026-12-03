@@ -30,10 +30,10 @@ test('lobby: timer setting reaches everyone, kick sends the player Home, host le
 
   await test.step('timer setting', async () => {
     await chooseTimer(hana.page, 30)
-    await expect(tid(hana.page, 'select-timer')).toHaveValue(/30/)
+    await expect(tid(hana.page, 'select-timer')).toHaveAttribute('data-value', '30')
     for (const guest of [ivo, juno, kai]) {
       const select = tid(guest.page, 'select-timer')
-      if ((await select.count()) > 0) await expect(select, `${guest.name} sees the 30 s timer`).toHaveValue(/30/)
+      if ((await select.count()) > 0) await expect(select, `${guest.name} sees the 30 s timer`).toHaveAttribute('data-value', '30')
       else await expect(tid(guest.page, 'screen-lobby'), `${guest.name} sees the 30 s timer`).toContainText(/(^|\D)30(\D|$)/)
     }
   })
@@ -55,7 +55,7 @@ test('lobby: timer setting reaches everyone, kick sends the player Home, host le
     await expectMembers([ivo, juno], [ivo, juno])
     await expectHostControls(ivo.page, true, ivo.name)
     await expectHostControls(juno.page, false, juno.name)
-    await expect(tid(ivo.page, 'select-timer'), 'settings kept after host change').toHaveValue(/30/)
+    await expect(tid(ivo.page, 'select-timer'), 'settings kept after host change').toHaveAttribute('data-value', '30')
     await expect(tid(ivo.page, 'btn-start'), 'Start disabled with 2 members').toBeDisabled()
   })
 })
