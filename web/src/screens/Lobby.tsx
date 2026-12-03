@@ -1,9 +1,10 @@
-import { useState } from 'react'
 import type { ClientAction, Snapshot } from '../protocol'
-import { Button } from '../components/Button'
-import { copyText } from '../components/copy'
+import { primaryButton } from '../game/Sheet'
 import { shareLink } from '../session'
-import { TIMER_OPTIONS, canStart, timerLabel, timerToValue, valueToTimer } from './format'
+import { canStart, timerLabel } from './format'
+import { ScorePad } from './lobby/ScorePad'
+import { ShareStrip } from './lobby/ShareStrip'
+import { TimerChips } from './lobby/TimerChips'
 
 type LobbyProps = {
   snapshot: Snapshot
@@ -11,92 +12,79 @@ type LobbyProps = {
 }
 
 export function Lobby({ snapshot, send }: LobbyProps) {
-  const [copied, setCopied] = useState<string | null>(null)
   const isHost = snapshot.host === snapshot.you
   const link = shareLink(window.location.origin, snapshot.code)
   const count = snapshot.members.length
-
-  const onCopy = async () => {
-    const ok = await copyText(link)
-    setCopied(ok ? 'Copied' : 'Copy failed')
-  }
+  const ready = canStart(count)
 
   return (
-    <main data-testid="screen-lobby" className="mx-auto flex max-w-md flex-col gap-4 p-4">
-      <h1 className="text-2xl font-bold">Lobby</h1>
-      <p>
-        Room code{' '}
-        <span data-testid="room-code" className="font-mono text-2xl font-bold">
-          {snapshot.code}
+    <main data-testid="screen-lobby" className="bluff-table ground mx-auto flex min-h-dvh max-w-xl flex-col font-sans text-ink">
+      <div className="flex h-14 items-center gap-2 px-3">
+        <button
+          type="button"
+          data-testid="btn-leave-room"
+          className="-ml-1 flex min-h-11 shrink-0 items-center gap-0.5 rounded-lg pr-2 pl-1 text-[15px] font-medium text-mute active:text-ink"
+          onClick={() => send({ type: 'leave' })}
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true" className="size-4">
+            <path d="M10 3.5L5.5 8l4.5 4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+          </svg>
+          Leave
+        </button>
+        <span className="ml-auto flex items-baseline gap-2">
+          <span className="text-[13px] font-medium text-mute">Room code</span>
+          <span data-testid="room-code" className="index text-[30px] leading-none tracking-[0.06em]">
+            {snapshot.code}
+          </span>
         </span>
-      </p>
-      <div className="flex flex-col gap-2">
-        <a data-testid="share-link" href={link} className="break-all text-blue-700 underline">
-          {link}
-        </a>
-        <div className="flex items-center gap-2">
-          <Button onClick={() => void onCopy()}>Copy link</Button>
-          {copied && <span>{copied}</span>}
+      </div>
+      <div className="flex flex-1 flex-col gap-3 px-3 pt-1 pb-2">
+        <ShareStrip link={link} />
+        <ScorePad
+          members={snapshot.members}
+          you={snapshot.you}
+          host={snapshot.host}
+          canKick={isHost}
+          onKick={(playerId) => send({ type: 'kick', player_id: playerId })}
+        />
+      </div>
+      <div className="sticky bottom-0 z-10 px-3 pt-1 pb-[max(12px,env(safe-area-inset-bottom))]">
+        <div className="flex flex-col gap-3 rounded-2xl bg-stock p-3 shadow-[0_0_0_1px_var(--color-edge),0_4px_14px_#16161a24]">
+          {isHost ? (
+            <>
+              <div className="flex flex-col gap-2">
+                <span className="text-[15px] font-semibold">Turn timer</span>
+                <TimerChips value={snapshot.settings.turn_timer} onChange={(turn_timer) => send({ type: 'settings', turn_timer })} />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <button
+                  type="button"
+                  data-testid="btn-start"
+                  disabled={!ready}
+                  aria-describedby={ready ? undefined : 'lobby-start-hint'}
+                  className={primaryButton}
+                  onClick={() => send({ type: 'start' })}
+                >
+                  Start
+                </button>
+                {!ready && (
+                  <p id="lobby-start-hint" className="text-center text-[14px] leading-5 text-mute">
+                    Needs 3–12 players.
+                  </p>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-[15px] font-semibold">Turn timer</span>
+                <span className="index text-[22px] leading-none">{timerLabel(snapshot.settings.turn_timer)}</span>
+              </div>
+              <p className="text-[15px] text-mute text-pretty">Waiting for the host to start. Needs 3–12 players.</p>
+            </>
+          )}
         </div>
       </div>
-      <section className="flex flex-col gap-2">
-        <h2 className="font-semibold">Players ({count}/12)</h2>
-        <ul className="flex flex-col gap-2">
-          {snapshot.members.map((member) => (
-            <li
-              key={member.player_id}
-              data-testid="member"
-              data-player-id={member.player_id}
-              className="flex items-center justify-between gap-2 rounded border px-3 py-2"
-            >
-              <span className={member.connected ? '' : 'text-gray-500'}>
-                {member.nickname}
-                {member.player_id === snapshot.you && ' (you)'}
-                {member.player_id === snapshot.host && ' ★ Host'}
-                {!member.connected && ' (disconnected)'}
-              </span>
-              {isHost && member.player_id !== snapshot.host && (
-                <Button
-                  data-testid="btn-kick"
-                  data-player-id={member.player_id}
-                  onClick={() => send({ type: 'kick', player_id: member.player_id })}
-                >
-                  Kick
-                </Button>
-              )}
-            </li>
-          ))}
-        </ul>
-      </section>
-      <label className="flex items-center justify-between gap-2">
-        <span>Turn timer</span>
-        {isHost ? (
-          <select
-            data-testid="select-timer"
-            className="rounded border px-3 py-2"
-            value={timerToValue(snapshot.settings.turn_timer)}
-            onChange={(event) => send({ type: 'settings', turn_timer: valueToTimer(event.target.value) })}
-          >
-            {TIMER_OPTIONS.map((option) => (
-              <option key={timerToValue(option)} value={timerToValue(option)}>
-                {timerLabel(option)}
-              </option>
-            ))}
-          </select>
-        ) : (
-          <span>{timerLabel(snapshot.settings.turn_timer)}</span>
-        )}
-      </label>
-      {isHost ? (
-        <Button data-testid="btn-start" disabled={!canStart(count)} onClick={() => send({ type: 'start' })}>
-          Start
-        </Button>
-      ) : (
-        <p>Waiting for the host to start. Needs 3–12 players.</p>
-      )}
-      <Button data-testid="btn-leave-room" onClick={() => send({ type: 'leave' })}>
-        Leave
-      </Button>
     </main>
   )
 }

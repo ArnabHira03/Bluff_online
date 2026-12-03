@@ -5,6 +5,82 @@ Owner of architecture: main agent. Sub-agents propose interface changes in the l
 
 Global rule: no code comments, no docstrings, no inline explanatory notes in any file.
 
+## Plan: Design phase 3 (Results and Leaderboard in the Card Stock world), closed
+
+Branch `design_p3`. Direction contract: `.impeccable/surfaces/web-src-screens-results-tsx.md` (read it first; it is binding). Visual system: `DESIGN.md` (map) and `.impeccable/design-full.md` (full text), the tokens and utilities in `web/src/index.css`, and the shipped Home and Lobby (`web/src/screens/Home.tsx`, `web/src/screens/Lobby.tsx`, `web/src/screens/lobby/*`) as the nearest reference. Craft floor: `/home/Arnab_Hira/.claude/skills/impeccable/reference/craft-floor.md`.
+
+| ID | Task | Owner | Status | Depends on |
+|---|---|---|---|---|
+| D3-SETUP | This plan, the brief and the interface below | main | done | none |
+| D3-RESULTS | Redesign `web/src/screens/Results.tsx` as the finishing hand | sub-agent results | done | D3-SETUP |
+| D3-BOARD | Redesign `web/src/screens/LeaderboardView.tsx` (standings + recent matches) and its tests | sub-agent board | done | D3-SETUP |
+| D3-INTEGRATE | Build, unit and e2e tests, screenshots, finish review, DESIGN.md | main | done | D3-RESULTS, D3-BOARD |
+
+Out of scope (do not build): Home, Lobby, the Game screen, StatusBanner, ErrorToast, App.tsx, any server change, any new font or colour.
+
+File ownership (Design phase 3):
+- results: `web/src/screens/Results.tsx`, new files under `web/src/screens/results/`, and in `web/e2e/support.ts` only the Results assertions (around `reaches Results` / `ranking-row`) if they stop matching, and `web/e2e/match.spec.ts` only the `ranking-row` assertions if they stop matching.
+- board: `web/src/screens/LeaderboardView.tsx`, `web/src/screens/Leaderboard.tsx`, `web/src/screens/leaderboardFormat.ts` (+ its test), `web/src/screens/LeaderboardView.test.tsx`, new files under `web/src/screens/leaderboard/`, `web/e2e/leaderboard.spec.ts` (its `row`, `readRanking` and cell reads).
+- main: everything else, including `web/src/index.css`, `web/src/game/*`, `web/src/components/*`, `web/src/screens/format.ts`, `DESIGN.md`. Need a shared utility, token or formatter? Ask in the log; do not edit these files.
+- Screenshots: render with real data or with a temporary preview entry (for example `web/preview-results.html` + `web/src/preview-results.tsx` feeding fixture props). Delete every temporary file before reporting done. Captures go to `.impeccable/review/` (gitignored).
+
+## Interfaces: Design phase 3
+
+- Props, behaviour, error strings and glossary copy are unchanged: Results `{snapshot, send}`, host sends `{type:'rematch'}`, everyone may send `{type:'leave'}`; non-host waiting line "Waiting for the host to start a rematch."; LeaderboardView `{state, onBack}` with "Loading…", the error message, "No matches played yet", "Back", "Recent matches", and the six stat names from Discussions/Glossary.md (matches played, wins, average finish, successful challenges, caught bluffing, bluffs got away).
+- Both screens: root `<main>` carries `bluff-table ground mx-auto flex min-h-dvh max-w-xl flex-col font-sans text-ink`, 12px gutters, as Lobby does. Reuse read-only: `primaryButton`, `secondaryButton`, `quietButton` from `web/src/game/Sheet.tsx`; `CardBack` from `web/src/game/CardFace.tsx`; `index`, `ground`, `tab`, `back-pattern`, `animate-drop` utilities and the colours and shadows from `index.css`. Red only on Rematch and on the 1st place index. Navy for the podium rule, rank cards and focus. Pure white only on card faces.
+- Results test hooks: `screen-results` on main; one `data-testid="ranking-row"` per standing, in ranking order in the DOM, each with `data-player-id`, `data-result` (`placed|unplaced|leaver`) and `data-place` (the number, or empty). Each row's text contains the nickname, `placeLabel(standing)` and `resultLabel(standing)` (the result word may be visually hidden on podium cards but must stay in the text). `btn-rematch` (host only), `btn-leave-room`.
+- Leaderboard test hooks: `screen-leaderboard`; `leaderboard-empty`; one `data-testid="leaderboard-row"` per entry in API order with `data-nickname`; inside it each value sits in an element with `data-stat` = `rank|nickname|matches_played|wins|average_finish|successful_challenges|caught_bluffing|bluffs_got_away` whose text is exactly the value (`average_finish` via `averageFinishLabel`). `match-row` (+ `data-match-id`) containing the player count label; `match-player` (+ `data-nickname`, `data-result`) whose text contains `matchPlayerLabel(player)`. The Back control stays a button named "Back".
+
+## Messages/log: Design phase 3
+
+- main: plan, brief and interface written; D3-RESULTS and D3-BOARD launched in parallel.
+- main (D3-INTEGRATE): tsc, oxlint, vitest green; full e2e 9/10 with match.spec failing while the fix rounds edited Results mid-run; rerun of match.spec + leaderboard.spec on the final code 4/4. Finish review: fix, then ship on all 7 scored fixes. DESIGN.md, design-full.md and design.json merged by the documenter.
+- board (D3-BOARD): done. LeaderboardView rebuilt in Card Stock: top bar (grey chevron "Back" button, centred "Leaderboard" h1), Standings panel (ruled rows, navy face-white rank card, nickname, wins as 34px index figure, matches played, full-width second line with the four stat names in full) then Recent matches panel (date, player count, players as mini place cards in a 2-column grid, 3 columns from 480px; 1st index in pip, other places navy, unplaced as a dashed empty slot with dim name, leavers on a tiny card back). Loading, error and empty states drawn as panels with card backs / dashed slots. New files under web/src/screens/leaderboard/ (cards, Panel, Standings, RecentMatches). Hooks per interface: leaderboard-row + data-nickname, data-stat on rank|nickname|matches_played|wins|average_finish|successful_challenges|caught_bluffing|bluffs_got_away, match-row + data-match-id, match-player + data-nickname + data-result, leaderboard-empty. e2e leaderboard.spec.ts now reads data-stat cells and the Results data-result/data-place attributes (depends on D3-RESULTS adding them). tsc, oxlint, vitest green; e2e not run. Captures in .impeccable/review/board-*.png. Leaderboard.tsx and leaderboardFormat.ts unchanged.
+- board (D3-BOARD): fix round done. Rank cards: ranks 1-3 are ink on face with rank 1's corner index in pip, navy from rank 4. Singular "1 win" / "1 match played" (other counts keep the glossary names). PlaceCard ordinal suffix now sits on the baseline. Standings rows: dashed inner rule dropped and gaps tightened (about 120px per row at 412, down from about 142); full stat names, no collisions at 360. Recent matches entries drop in staggered 60ms (off under reduced motion). No test hooks changed; one unit test added for the singular labels. tsc, oxlint, vitest (97) green; board-*.png recaptured on port 5197, vite stopped, preview files deleted.
+- results (D3-RESULTS): started; building Results.tsx plus web/src/screens/results/ (standings split helper + test, podium cards, set-aside list). Rows keep the place label as the first span and the result word as the last span so leaderboard.spec readRanking keeps working; board may also switch it to data-place/data-result.
+- results (D3-RESULTS): done. Results.tsx plus web/src/screens/results/{Podium,SetAside}.tsx and hand.ts (+ hand.test.ts). Podium = face-white 5:7 cards (place index top-left and rotated bottom-right, 1st in pip red, others ink, nickname clamped to 2 lines, (you) under it), staggered animate-drop 140ms in finishing order, standing on a navy rule; set-aside pad below with unplaced lines (mute) and leaver lines (dim with a small tilted CardBack); sticky bottom panel with red Rematch (host) or the waiting line, and secondaryButton Leave. Hooks: ranking-row with data-player-id, data-result, data-place (number or empty), in ranking order, first span = placeLabel text, last span = resultLabel text (sr-only on podium cards); btn-rematch, btn-leave-room. e2e support.ts/match.spec.ts unchanged (still match). tsc, oxlint, vitest green; captures .impeccable/review/results-*.png. No requests for main.
+- results (D3-RESULTS): fix round done. Unplaced rows lead with a dashed empty slot (22x30, border-[1.5px] dashed navy/35, as UnplacedCard) with "–" kept sr-only; podium cards are sized by count (1: up to 42%/176px, 2: 42%+36%, 3: 37%+31.5%+31.5%), aligned on the navy rule, 1st larger with shadow-lift, a 6px lift and a slight deal tilt (-1.5/1/2.5deg), larger index and name when fewer than 3; nickname clamp no longer clips its ellipsis (padding inside the clamped box, no text-balance); set-aside rows drop one at a time (60ms). Test hooks unchanged. tsc, oxlint, vitest 97/97 green; recaptured .impeccable/review/results-*.png plus results-host4.png (two placed).
+
+## Plan: Design phase 2 (Home and Lobby in the Card Stock world), closed
+
+Branch `design_p2`. Direction contract: `.impeccable/surfaces/web-src-screens-home-tsx.md` (read it first; it is binding). Visual system: `DESIGN.md` and the tokens and utilities in `web/src/index.css`. Craft floor: `/home/Arnab_Hira/.claude/skills/impeccable/reference/craft-floor.md`.
+
+| ID | Task | Owner | Status | Depends on |
+|---|---|---|---|---|
+| D2-SETUP | This plan and the interface below | main | done | none |
+| D2-HOME | Redesign `web/src/screens/Home.tsx` | sub-agent home | done | D2-SETUP |
+| D2-LOBBY | Redesign `web/src/screens/Lobby.tsx`, timer chips, e2e timer helpers | sub-agent lobby | done | D2-SETUP |
+| D2-INTEGRATE | Build, unit and e2e tests, screenshots, finish review, DESIGN.md | main | done | D2-HOME, D2-LOBBY |
+
+Out of scope (do not build): Results, Leaderboard, StatusBanner, ErrorToast, App.tsx, the Game screen, any server change, any new font or colour.
+
+File ownership (Design phase 2):
+- home: `web/src/screens/Home.tsx`, new files under `web/src/screens/home/`.
+- lobby: `web/src/screens/Lobby.tsx`, new files under `web/src/screens/lobby/`, `web/e2e/support.ts` (only `chooseTimer`, `expectHostControls`, `startWithTimer`), `web/e2e/lobby.spec.ts` (only the timer assertions).
+- main: everything else, including `web/src/index.css`, `web/src/game/*`, `web/src/components/*`, `DESIGN.md`. Need a shared utility or token? Ask in the log; do not edit these files.
+
+## Interfaces: Design phase 2
+
+- Props, behaviour, error strings and glossary copy of Home and Lobby are unchanged. Every existing data-testid stays on an element with the same role: `screen-home`, `input-nickname`, `btn-create`, `input-code`, `btn-join`, `screen-lobby`, `room-code`, `share-link`, `member` (+ `data-player-id`), `btn-kick` (+ `data-player-id`), `btn-start`, `btn-leave-room`.
+- Both screens: root `<main>` carries `bluff-table ground min-h-dvh font-sans text-ink`, a single column capped at `max-w-xl`, 12px gutters, as the Game screen does.
+- Reuse, read-only: `primaryButton`, `secondaryButton`, `quietButton` from `web/src/game/Sheet.tsx`; the `index`, `ground`, `tab` utilities and the `stock face ink mute faint pip pip-deep navy navy-deep edge dim` colours and `shadow-card shadow-press shadow-lift` from `index.css`. Red only on Join, Start and urgency; navy for code slots, the minimum rule and focus.
+- Room code entry on Home: the input `input-code` stays a real `<input>` (maxLength 4, uppercase, autocapitalize). It is drawn as four face-white card slots in the index face (for example a visually transparent input over four slot boxes, or slots rendered from the value with the input on top). Keyboard, paste and screen readers must work; the label "Room code" stays.
+- Turn timer (host): a `role="radiogroup"` with `aria-label="Turn timer"`, `data-testid="select-timer"` and `data-value` = `timerToValue(current)`. Four buttons `role="radio"`, `aria-checked`, `data-testid="timer-option"`, `data-value` = `off|15|30|60`, labels from `timerLabel`. Tapping sends `{type:'settings', turn_timer}`. Non-hosts get no radiogroup; they see the timer value as text inside `screen-lobby`.
+- Score pad: 12 numbered lines (`MAX_PLAYERS`); members fill lines 1..n in snapshot order; lines n+1..12 are ruled blanks; a navy rule under line 3 (`MIN_PLAYERS`) marks the minimum. Members keep `data-testid="member"` on the filled line.
+
+## Messages/log: Design phase 2
+
+- main: plan and interface written; D2-HOME and D2-LOBBY launched in parallel.
+- main (D2-INTEGRATE): tsc, oxlint, vitest 93/93, full e2e 10/10 and lobby+leaderboard e2e 3/3 after the final fixes pass. Finish review: fix, then ship on the scored fixes. DESIGN.md and design.json merged by the documenter.
+- lobby (D2-LOBBY): started; building Lobby.tsx plus web/src/screens/lobby/ (score pad, share strip, timer chips) and the e2e timer helpers.
+- home (D2-HOME): Home.tsx rebuilt in Card Stock plus web/src/screens/home/CodeSlots.tsx (transparent real input over four face-white slots). Reuses primaryButton/secondaryButton from game/Sheet.tsx and CardBack from game/CardFace.tsx read-only. Leaderboard stays a button named "Leaderboard". tsc, oxlint, vitest green; screenshots checked at 390x844 and 360x740, empty and ?room=KX7Q.
+- home (D2-HOME): request for main: secondaryButton has no disabled style; Home adds `disabled:text-faint disabled:shadow-[0_0_0_1.5px_var(--color-faint)]` locally. Consider folding that into Sheet.tsx.
+- home (D2-HOME): done
+- home (D2-HOME): fix round done. Code slots are now 5:7 portrait cards (about 76x106 at 390px), 7px radius, face-white with shadow-card, a small navy corner index at top-left and the big letter centred; dashed empty state, navy active ring and caret kept. A prefilled code deals in on mount with animate-drop staggered 70ms per slot. first-viewport at 390x844 passes (Home 100% visible, Join wholly visible). tsc, oxlint, vitest green.
+- lobby (D2-LOBBY): note for main: `npx playwright test` refuses to start while another vite dev process for web/ runs (vite command-lock, "Found another Vite dev process"); I ran the lobby e2e through a scratch config that adds `--bypass-lock` to the dev command. Consider adding `--bypass-lock` to the webServer command in web/playwright.config.ts.
+- lobby (D2-LOBBY): done. Lobby.tsx plus web/src/screens/lobby/{ScorePad,ShareStrip,TimerChips}.tsx and pad.ts (+ pad.test.ts); e2e chooseTimer/expectHostControls/startWithTimer and lobby.spec timer assertions now use the radiogroup data-value. tsc, oxlint, vitest (93) and e2e/lobby.spec.ts (2/2) pass. No shared token requests.
+- lobby (D2-LOBBY): fix round done. Kick is now a pip text action (44px hit area, name "Kick <nickname>"); every line is 44px so the navy "3 to start" rule sits at the same y in every state; offline lines use the dim ground with grey number and name; "Needs 3–12 players." sits under the disabled Start and is linked with aria-describedby; navy/40 margin rule between numbers and names; pad title 22px bold Work Sans. Spacing trimmed so the host view with one player fits 412x915 without scrolling. tsc, oxlint, vitest (93) and lobby.spec (2/2, scratch config with --bypass-lock) pass. Screenshots in .impeccable/review/lobby-*.png.
+
 ## Plan: Phase 6 (startup script and tunnel), closed
 
 | ID | Task | Owner | Status | Depends on |

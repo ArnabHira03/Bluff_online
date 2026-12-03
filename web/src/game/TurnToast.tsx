@@ -14,14 +14,16 @@ export function TurnToast() {
 
   if (stage === 'hidden') return null
   return (
-    <div
-      data-testid="turn-toast"
-      role="status"
-      className={`pointer-events-none fixed top-14 left-1/2 z-50 -translate-x-1/2 rounded bg-gray-900 px-4 py-2 text-white transition-opacity duration-1000 ${
-        stage === 'fading' ? 'opacity-0' : 'opacity-100'
-      }`}
-    >
-      Your turn now
+    <div className="pointer-events-none absolute inset-x-0 -top-14 z-20 flex justify-center">
+      <div
+        data-testid="turn-toast"
+        role="status"
+        className={`animate-drop flex h-11 items-center rounded-lg bg-pip px-5 font-sans text-[16px] font-bold tracking-[0.04em] text-white uppercase shadow-[0_10px_24px_#8e152066] transition-opacity duration-1000 ${
+          stage === 'fading' ? 'opacity-0' : 'opacity-100'
+        }`}
+      >
+        Your turn now
+      </div>
     </div>
   )
 }

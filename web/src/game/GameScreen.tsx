@@ -5,9 +5,11 @@ import { ActionBar } from './ActionBar'
 import { ClaimLog } from './ClaimLog'
 import { Hand } from './Hand'
 import { Countdown } from './Countdown'
+import { LeaveButton } from './LeaveButton'
 import { OpponentsStrip } from './OpponentsStrip'
 import { Pile } from './Pile'
 import { RevealOverlay, ReviewBanner, ReviewOverlay } from './Pause'
+import { quietButton } from './Sheet'
 import { TurnToast } from './TurnToast'
 import { useElapsed } from './useElapsed'
 import {
@@ -91,14 +93,18 @@ export function GameScreen({ snapshot, send, turnToast }: GameScreenProps): JSX.
   }
 
   return (
-    <div data-testid="screen-game" className="mx-auto flex min-h-dvh max-w-xl flex-col">
-      <div className="flex h-12 items-center justify-between gap-2 border-b border-gray-300 px-2">
-        <span className="text-sm">Room {snapshot.code}</span>
+    <div data-testid="screen-game" className="bluff-table ground mx-auto flex min-h-dvh max-w-xl flex-col font-sans text-ink">
+      <div className={`relative z-[35] flex h-14 items-center gap-2 px-3 transition-opacity ${screen === 'reveal' ? 'opacity-30' : ''}`}>
+        <LeaveButton mode={actions.leave} onLeave={() => send({ type: 'leave' })} />
+        <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+          <span className="text-[13px] font-medium text-mute">Room</span>
+          <span className="index truncate text-[20px]">{snapshot.code}</span>
+        </span>
         <button
           type="button"
           data-testid="btn-claim-log"
           aria-expanded={logOpen}
-          className="relative z-30 min-h-10 rounded border border-gray-500 px-3 text-sm"
+          className={`${quietButton} shrink-0 ${logOpen ? 'bg-ink text-stock' : 'bg-stock'}`}
           onClick={() => setLogOpen((o) => !o)}
         >
           {logOpen ? 'Hide claims' : `Claims (${match.claim_log.length})`}
@@ -108,37 +114,57 @@ export function GameScreen({ snapshot, send, turnToast }: GameScreenProps): JSX.
         <ReviewBanner reviewer={nicknameOf(match.seats, pause.reviewer)} seconds={pauseSeconds} />
       )}
       <OpponentsStrip match={match} you={snapshot.you} countdownFor={countdownFor} turnSeconds={turnSeconds} />
-      <Pile match={match} turnLine={turnText(snapshot)} />
-      <div className="mt-auto flex flex-col border-t border-gray-300 pt-2">
+      <div className="flex flex-1 flex-col justify-center">
+        <Pile match={match} compact={match.seats.length > 7} />
+      </div>
+      <div className="sticky bottom-0 z-10 px-3 pt-2 pb-[max(12px,env(safe-area-inset-bottom))]">
         <div
-          data-testid="my-status"
-          data-turn={myTurn ? 'true' : 'false'}
-          className="flex items-center justify-between gap-2 px-2 pb-2 text-sm font-semibold"
+          className={`flex flex-col gap-3 rounded-2xl bg-stock p-3 pt-3.5 ${
+            myTurn
+              ? 'shadow-[0_0_0_2px_var(--color-pip),0_4px_14px_#16161a24]'
+              : 'shadow-[0_0_0_1px_var(--color-edge),0_4px_14px_#16161a24]'
+          }`}
         >
-          <span>{yourStatusText(snapshot)}</span>
-          {myTurn && countdownFor === snapshot.you && (
-            <Countdown seconds={turnSeconds} testId="turn-countdown" warn playerId={snapshot.you} />
-          )}
+          <div
+            data-testid="my-status"
+            data-turn={myTurn ? 'true' : 'false'}
+            className="flex min-h-8 items-center justify-between gap-2"
+          >
+            <span className="min-w-0 truncate text-[16px] font-semibold">{yourStatusText(snapshot)}</span>
+            <span className="flex shrink-0 gap-1.5">
+              {match.challenge_right === snapshot.you && <span className="tab h-[30px] rounded-md bg-navy px-2.5 text-[13px]">can challenge</span>}
+              {myTurn && (
+                <span className="tab h-[30px] gap-2 rounded-md bg-pip pr-1.5 pl-2.5 text-[13px]">
+                  {turnText(snapshot)}
+                  {countdownFor === snapshot.you && (
+                    <span className="rounded-[4px] bg-face px-1.5 text-[17px] leading-[22px] tracking-normal text-ink normal-case">
+                      <Countdown seconds={turnSeconds} testId="turn-countdown" warn playerId={snapshot.you} />
+                    </span>
+                  )}
+                </span>
+              )}
+            </span>
+          </div>
+          <Hand
+            hand={hand}
+            stacks={stacks}
+            selection={lifted}
+            roundRank={match.round_rank}
+            onLift={(stack) => setSelection(liftFromStack(lifted, stack))}
+            onDrop={(id) => setSelection(dropCard(lifted, id))}
+            onClear={() => setSelection(clearSelection())}
+          />
+          {toastKey !== null && <TurnToast key={toastKey} />}
+          <ActionBar
+            actions={actions}
+            onCall={callPlay}
+            onPlay={play}
+            onPass={() => send({ type: 'pass' })}
+            onChallenge={() => send({ type: 'challenge' })}
+          />
         </div>
-        <Hand
-          hand={hand}
-          stacks={stacks}
-          selection={lifted}
-          onLift={(stack) => setSelection(liftFromStack(lifted, stack))}
-          onDrop={(id) => setSelection(dropCard(lifted, id))}
-          onClear={() => setSelection(clearSelection())}
-        />
-        <ActionBar
-          actions={actions}
-          onCall={callPlay}
-          onPlay={play}
-          onPass={() => send({ type: 'pass' })}
-          onChallenge={() => send({ type: 'challenge' })}
-          onLeave={() => send({ type: 'leave' })}
-        />
       </div>
       {logOpen && <ClaimLog match={match} onClose={() => setLogOpen(false)} />}
-      {toastKey !== null && <TurnToast key={toastKey} />}
       {screen === 'reveal' && pause !== null && <RevealOverlay pause={pause} seats={match.seats} seconds={pauseSeconds} />}
       {screen === 'review' && pause?.review_cards != null && (
         <ReviewOverlay

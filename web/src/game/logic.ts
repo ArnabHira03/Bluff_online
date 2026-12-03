@@ -59,6 +59,10 @@ export function suitSymbol(suit: Suit | null): string {
   return suit === null ? '' : SUIT_SYMBOL[suit]
 }
 
+export function isRedSuit(suit: Suit | null): boolean {
+  return suit === 'H' || suit === 'D'
+}
+
 export function cardLabel(card: Card): string {
   return card.rank === null ? 'Joker' : `${card.rank}${suitSymbol(card.suit)}`
 }
