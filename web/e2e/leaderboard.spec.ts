@@ -71,12 +71,11 @@ async function readRanking(page: Page, players: Player[]): Promise<Ranked[]> {
     const id = await current.getAttribute('data-player-id')
     const player = players.find((candidate) => candidate.id === id)
     expect(player, `ranking row ${index} belongs to a seated player`).toBeDefined()
-    const spans = current.locator('span')
-    const label = ((await spans.last().textContent()) ?? '').trim()
-    const result: Result = label === 'Leaver' ? 'leaver' : label === 'Unplaced' ? 'unplaced' : 'placed'
-    expect(label, `ranking row ${index} result label`).toMatch(/^(Placed|Unplaced|Leaver)$/)
-    const placeMatch = ((await spans.first().textContent()) ?? '').match(/^(\d+)(st|nd|rd|th)$/)
-    ranked.push({ name: (player as Player).name, result, place: result === 'placed' && placeMatch ? Number(placeMatch[1]) : null })
+    const result = (await current.getAttribute('data-result')) as Result
+    expect(result, `ranking row ${index} result`).toMatch(/^(placed|unplaced|leaver)$/)
+    const place = (await current.getAttribute('data-place')) ?? ''
+    expect(place, `ranking row ${index} place`).toMatch(result === 'placed' ? /^\d+$/ : /^$/)
+    ranked.push({ name: (player as Player).name, result, place: result === 'placed' ? Number(place) : null })
   }
   return ranked
 }
@@ -145,15 +144,17 @@ test('a finished match shows up in the leaderboard and the match history', async
       for (const stat of [entry.successful_challenges, entry.caught_bluffing, entry.bluffs_got_away]) {
         expect(Number.isInteger(stat) && stat >= 0).toBe(true)
       }
-      const cells = row(page, ranked.name).locator('td')
-      await expect(row(page, ranked.name), `${ranked.name} has one leaderboard row`).toHaveCount(1)
-      await expect(cells.nth(1)).toHaveText(ranked.name)
-      await expect(cells.nth(2), `${ranked.name} matches cell`).toHaveText('1')
-      await expect(cells.nth(3), `${ranked.name} wins cell`).toHaveText(String(entry.wins))
-      await expect(cells.nth(4), `${ranked.name} average cell`).toHaveText(entry.average_finish.toFixed(2))
-      await expect(cells.nth(5)).toHaveText(String(entry.successful_challenges))
-      await expect(cells.nth(6)).toHaveText(String(entry.caught_bluffing))
-      await expect(cells.nth(7)).toHaveText(String(entry.bluffs_got_away))
+      const current = row(page, ranked.name)
+      const cell = (stat: string) => current.locator(`[data-stat="${stat}"]`)
+      await expect(current, `${ranked.name} has one leaderboard row`).toHaveCount(1)
+      await expect(cell('nickname')).toHaveText(ranked.name)
+      await expect(cell('rank')).toHaveText(/^\d+$/)
+      await expect(cell('matches_played'), `${ranked.name} matches cell`).toHaveText('1')
+      await expect(cell('wins'), `${ranked.name} wins cell`).toHaveText(String(entry.wins))
+      await expect(cell('average_finish'), `${ranked.name} average cell`).toHaveText(entry.average_finish.toFixed(2))
+      await expect(cell('successful_challenges')).toHaveText(String(entry.successful_challenges))
+      await expect(cell('caught_bluffing')).toHaveText(String(entry.caught_bluffing))
+      await expect(cell('bluffs_got_away')).toHaveText(String(entry.bluffs_got_away))
     }
     const order = await tid(page, 'leaderboard-row').evaluateAll((elements) => elements.map((el) => el.getAttribute('data-nickname')))
     expect(order, 'rows follow the API order').toEqual(entries.map((entry) => entry.nickname))
