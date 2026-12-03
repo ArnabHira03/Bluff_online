@@ -61,6 +61,7 @@ typography:
     letterSpacing: "0.06em"
 rounded:
   tab: "4px"
+  card-xs: "5px"
   stack: "6px"
   card-sm: "7px"
   tile: "8px"
@@ -213,6 +214,76 @@ components:
   timer-chip-selected:
     backgroundColor: "{colors.ink}"
     textColor: "{colors.stock}"
+  podium-card:
+    backgroundColor: "{colors.face}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.card-md}"
+    width: "min(31.5%, 150px)"
+  podium-card-first:
+    backgroundColor: "{colors.face}"
+    textColor: "{colors.pip}"
+    rounded: "{rounded.card-md}"
+    width: "min(37%, 180px)"
+  podium-rule:
+    backgroundColor: "{colors.navy}"
+    height: "2px"
+    width: "100%"
+  set-aside-line:
+    textColor: "{colors.mute}"
+    height: "44px"
+  set-aside-line-leaver:
+    backgroundColor: "{colors.dim}"
+    textColor: "{colors.mute}"
+  set-aside-slot:
+    textColor: "{colors.navy}"
+    rounded: "{rounded.card-xs}"
+    width: "22px"
+    height: "30px"
+  rank-card:
+    backgroundColor: "{colors.face}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.stack}"
+    width: "32px"
+  rank-card-first-index:
+    textColor: "{colors.pip}"
+  rank-card-deep:
+    backgroundColor: "{colors.face}"
+    textColor: "{colors.navy}"
+    rounded: "{rounded.stack}"
+    width: "32px"
+  place-card-mini:
+    backgroundColor: "{colors.face}"
+    textColor: "{colors.navy}"
+    rounded: "{rounded.card-xs}"
+    width: "28px"
+  place-card-mini-first:
+    backgroundColor: "{colors.face}"
+    textColor: "{colors.pip}"
+    rounded: "{rounded.card-xs}"
+    width: "28px"
+  unplaced-slot-mini:
+    textColor: "{colors.navy}"
+    rounded: "{rounded.card-xs}"
+    width: "28px"
+  leaver-card-mini:
+    backgroundColor: "{colors.stock}"
+    rounded: "{rounded.card-xs}"
+    padding: "3px"
+    width: "28px"
+  leaderboard-panel:
+    backgroundColor: "{colors.stock}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.panel}"
+    padding: "12px 12px 4px"
+  standings-stat:
+    textColor: "{colors.ink}"
+  standings-stat-label:
+    textColor: "{colors.mute}"
+  state-panel:
+    backgroundColor: "{colors.stock}"
+    textColor: "{colors.mute}"
+    rounded: "{rounded.panel}"
+    padding: "40px 16px"
 ---
 
 # Design System: Bluff
@@ -222,7 +293,7 @@ Name: Bluff
 Colors: primary: pip #c8202f; secondary: navy #23356b; neutral: stock #fbf8f2; primary: pip-deep #8e1520; secondary: navy-deep #182550; neutral: face #ffffff; neutral: ink #16161a (+4 more in the sidecar)
 Fonts: Bricolage Grotesque (display, headline, numeral); Work Sans (title, body, button, label)
 Spacing: hair 4px, xs 6px, sm 8px, md 10px, gutter 12px, lg 16px, sheet 20px
-Radius: tab 4px, stack 6px, card-sm 7px, tile 8px, card-md 9px, button 10px, card-lg 12px, panel 16px
+Radius: tab 4px, card-xs 5px, stack 6px, card-sm 7px, tile 8px, card-md 9px, button 10px, card-lg 12px, panel 16px
 North Star: "Card Stock"
 Rules:
 - The Two Inks Rule. Red marks who acts and the act of playing; navy marks who may challenge and the deck itself.
@@ -230,7 +301,8 @@ Rules:
 - The Corner Index Rule. Every count, rank, code, timer and verdict is set in the index face; every other word is Work Sans.
 - The Tabular Count Rule. Numerals that change in place (counts, countdowns) use tabular lining figures so tiles never reflow as a number ticks.
 - The Paper Edge Rule. Every surface is outlined by a hairline of ink before it gets any shadow; shadows are short and soft.
-- (+1 more)
+- The First Index Rule. Pip also marks 1st place, and only on the corner index: the 1st podium card, the 1st mini place card and leaderboard rank 1.
+- (+2 more)
 Elevation:
 - Card: 0 0 0 1px var(--color-edge), 0 2px 4px #16161a1f
 - Lift: 0 0 0 1px var(--color-edge), 0 8px 14px #16161a33
@@ -243,7 +315,7 @@ Elevation:
 Don't:
 - Don't use felt green, casino gold or any third chromatic hue; the table is card stock, not a felt-green app.
 - Don't use the index face for running sentences; words are Work Sans.
-- Don't use red for anything that is not the turn, the act of playing, a red suit, a caught bluff, last cards or urgency.
+- Don't use red for anything that is not the turn, the act of playing, a red suit, a caught bluff, last cards, urgency, or the 1st place corner index (a finishing place or leaderboard rank 1).
 - Don't add glows, smooth colour gradients, or long diffuse shadows; depth comes from paper edges, and the only patterns are the printed navy line lattices (ground, card back, lifted tray).
 - Don't use uppercase label text outside index tabs and the turn toast.
 Full: .impeccable/design-full.md (read a section when you need its detail)
