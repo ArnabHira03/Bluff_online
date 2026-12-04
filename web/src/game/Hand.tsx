@@ -1,5 +1,5 @@
 import type { Card, Rank } from '../protocol'
-import { CardFace, JokerStar } from './CardFace'
+import { CardFace, JokerIndex } from './CardFace'
 import type { Stack } from './logic'
 import { isRedSuit, liftedCards, suitSymbol } from './logic'
 import { quietButton } from './Sheet'
@@ -69,7 +69,7 @@ export function Hand({ hand, stacks, selection, roundRank, onLift, onDrop, onCle
             >
               <span className="absolute top-1 left-1.5 flex flex-col leading-none">
                 {stack.rank === null ? (
-                  <JokerStar className="size-5 text-pip" />
+                  <JokerIndex className="text-[9.5px]" />
                 ) : (
                   <span className="index text-[19px]">{stack.rank}</span>
                 )}
