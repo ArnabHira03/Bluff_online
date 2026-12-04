@@ -428,7 +428,7 @@ Small uppercase label tabs (20px, 4px radius, 12px bold, 0.06em) clipped to the 
 Up to four navy card backs fanned from a common pivot, with the tuck-box label on top: pile count (34px navy) over a navy rule over the round rank (pip, 0.12em tracking). The latest claim sits beneath: nickname in Work Sans, the claim in the index face.
 
 ### Cards
-- **Card face:** pure white, rank and suit at top-left in the index face, a centre pip; large faces repeat the corner index rotated at bottom-right. Red suits and jokers in pip, black in ink. Jokers are a five-point star.
+- **Card face:** pure white, rank and suit at top-left in the index face, a centre pip; large faces repeat the corner index rotated at bottom-right. Red suits and jokers in pip, black in ink. Jokers show a three-bell jester cap (red side lobes, ink centre, a white band with three pip diamonds) and JOKER stacked vertically in the corner index, on the hand stack too.
 - **Card back:** a stock border around a navy-framed diamond lattice.
 - **Hand stack:** a face-white tile with rank and up to four suit marks at top, a 22px count ribbon at the bottom (ink, navy when it matches the round rank), stepped card edges behind when it holds more than one card.
 - **Lifted row:** lifted cards raised 4px with the lift shadow on a faint navy hatched tray.
